@@ -19,8 +19,8 @@ This channel is for **REAL EMERGENCIES**. Use it responsibly.
   - **Available types:** :red_circle: Raid · :orange_circle: Enemy FOB · :yellow_circle: Soaking · and more.
 - Every posted SOS carries a **✅ Solved** button that anyone can press to delete the message once the emergency is over.
 
-### :man_police_officer: Silent Tip-off (@policia / @log)
-Passive alarm system. If someone in-game kills a dino whose name contains `@policia` or `@log`, the **Log Processor** detects it in the logs channel and automatically posts a warning here. Useful to detect silent infiltrators without the attacker knowing you caught them.
+### :man_police_officer: Silent Tip-off (policia / log)
+Passive alarm system. If someone in-game kills a dino whose name contains the word `policia` or `log` (no `@`, case-insensitive; e.g. `Rex log`), the **Log Processor** detects it in the logs channel and automatically posts a warning here. Useful to detect silent infiltrators without the attacker knowing you caught them.
 
 ### :hammer: Trap Boxes (SS Storage Box)
 If a named **SS Storage Box** gets destroyed, an **intruder at [box name]** alert fires, with the map resolved from the log tag (`(Abr)` → Aberration, `(Isl)` → The Island). Place named boxes at key spots and you'll instantly know where they're hitting.

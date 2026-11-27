@@ -8,6 +8,8 @@ import re
 
 import pytest
 
+from utils.parsing import contains_tripwire
+
 # Patrones reproducidos del cog para test aislado (cualquier cambio aquí debe
 # acompañarse del mismo cambio en cogs/log_processor.py — son la "fuente de verdad"
 # y deben mantenerse en sync).
@@ -98,22 +100,30 @@ class TestNormalization:
         assert "ha muerto 🔪" in normalize("Player was :knife:")
 
 
-class TestPoliciaDetection:
-    """La detección de @policia se hace sobre el contenido en minúsculas."""
+class TestTripwireDetection:
+    """Tags chivato sin "@" (policia / log), como palabra completa."""
 
     @pytest.mark.parametrize(
         "text,expected",
         [
+            ("Your Rex POLICIA - Lvl 150 (Rex) was 🔪 by X", True),
+            ("Your Raptor log - Lvl 10 (Raptor) was 🔪", True),
+            ("Your Policía Rex - Lvl 1 (Rex) was 🔪", True),
+            ("Your Dodo [log] - Lvl 1 (Dodo) was 🔪", True),
+            # Compatibilidad con los nombres antiguos con "@"
             ("Atacaron a @policia en el server", True),
-            ("@POLICIA mira el log", True),
-            ("Mensaje sin tag", False),
+            ("Your Rex @log - Lvl 1 (Rex) was 🔪", True),
             ("<@&1234567890> mira esto", True),  # mención por ID de rol
+            # Subcadenas que NO deben disparar
+            ("Your Logan - Lvl 1 (Rex) was 🔪", False),
+            ("Your blog Rex - Lvl 1 (Rex) was 🔪", False),
+            ("Your Policias Rex - Lvl 1 (Rex) was 🔪", False),
+            ("Mensaje sin tag", False),
+            ("", False),
         ],
     )
-    def test_contains_policia_mention(self, text, expected):
-        content_lower = text.lower()
-        contains_policia = "@policia" in content_lower or "<@&" in content_lower
-        assert contains_policia is expected
+    def test_contains_tripwire(self, text, expected):
+        assert contains_tripwire(text) is expected
 
     @pytest.mark.parametrize(
         "text,expected",

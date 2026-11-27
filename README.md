@@ -3,7 +3,7 @@
 [![ARK Tribe Bot](https://img.shields.io/badge/ARK-Tribe%20Bot-358750?style=for-the-badge&logo=discord)](https://github.com/jms1008/ArkTribeBot)
 [![Version](https://img.shields.io/badge/version-3.1.0-blue?style=for-the-badge)](https://github.com/jms1008/ArkTribeBot/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-red.svg?style=for-the-badge)](https://www.gnu.org/licenses/agpl-3.0)
-[![Tests](https://img.shields.io/badge/tests-204%20passing-brightgreen?style=for-the-badge)](https://github.com/jms1008/ArkTribeBot/actions)
+[![Tests](https://img.shields.io/badge/tests-214%20passing-brightgreen?style=for-the-badge)](https://github.com/jms1008/ArkTribeBot/actions)
 [![Python](https://img.shields.io/badge/python-3.12+-yellow?style=for-the-badge&logo=python)](https://www.python.org/)
 
 **ArkTribeBot** es un sistema de gestión integral para clusters de **ARK: Survival Ascended / Evolved**. Actúa como un centro de mando asíncrono que coordina las operaciones de guerra, crianza, espionaje y administración de la tribu a través de una interfaz interactiva en Discord. **Bilingüe (Español/Inglés)** por servidor y por usuario.
@@ -70,7 +70,7 @@ Herramientas para vigilar y reaccionar a ataques en tiempo real.
 
 * **Alertas SOS estructuradas (`/sos`):** mapa, tipo de amenaza (raideo/FOB/soaking/...), recuento de fuerzas, hora local y notas. Botón "Solucionado" para silenciar.
 * **Trampas silenciosas:**
-  * **Dinos `@policia` / `@log`:** marcar un dino con cualquiera de estos tags hace que su muerte se reporte automáticamente en el canal de SOS. Útil para detectar infiltrados sin que el atacante lo sepa.
+  * **Dinos `policia` / `log`:** incluir cualquiera de estas palabras en el nombre de un dino (ej. `Rex policia`, `Raptor LOG`) hace que su muerte se reporte automáticamente en el canal de SOS. Van **sin `@`** porque algunos servidores no escapan los símbolos en el log; se exige palabra completa (`Logan` o `blog` no cuentan, mayúsculas indiferentes). Los nombres antiguos con `@policia` / `@log` siguen funcionando. Útil para detectar infiltrados sin que el atacante lo sepa.
   * **Cajas-trampa (`SS Storage Box`):** si destruyen una caja SS Storage Box con nombre, salta una alerta de *intruso en [nombre]* con el mapa resuelto desde el tag del log (`(Abr)` → Aberration, `(Isl)` → The Island...). Anti-spam: 1 alerta/10 min por caja.
 * **Alarmas de Intrusos (`/alarma activar`, `/alarma panel`):** vigilancia pasiva por mapa. El bot lee el caché compartido de A2S (sin tráfico extra) y avisa por **DM** cuando entra un jugador NO registrado como tribu propia, tribu aliada ni personaje conocido.
   * **Anti-spam:** un único mensaje-resumen por mapa que se va actualizando con la lista de intrusos y su hora de entrada (en tu hora local). Botón *Silenciar* para descartar.
@@ -128,7 +128,7 @@ Información necesaria para autohospedar y mantener el bot.
 * **Python 3.12** + **discord.py ≥ 2.7** (slash commands con grupos anidados, Views persistentes, Modals).
 * **aiosqlite** con WAL — conexión persistente compartida (`bot.db`).
 * **python-a2s** — Steam Query Protocol con caché compartido de 90 s.
-* **pytest + pytest-asyncio** — **204 tests** en CI (`asyncio_mode = auto`).
+* **pytest + pytest-asyncio** — **214 tests** en CI (`asyncio_mode = auto`).
 * **ruff** + **pre-commit** — lint y formato automáticos.
 
 ### Arquitectura (resumen)
@@ -149,7 +149,7 @@ cogs/
   admin / alarma / backup / breeding / daily_points / events
   k4ultra/  (paquete: cog · embeds · sessions · relationships · ui)
   log_processor / management / scouting / server_status / warfare
-tests/                   → 204 tests
+tests/                   → 214 tests
 .github/
   workflows/tests.yml    → pytest en cada push/PR
   workflows/deploy.yml   → SSH deploy a producción al hacer push a main
@@ -186,7 +186,7 @@ Invita al bot con permiso integral `519168` para asegurar el funcionamiento de V
 ### Tests y CI
 
 ```bash
-python -m pytest tests/ -v       # 204 tests, ~17 s
+python -m pytest tests/ -v       # 214 tests, ~17 s
 python -m ruff check . --fix     # lint + autofix
 python -m ruff format .          # format
 pre-commit install               # hook local opcional

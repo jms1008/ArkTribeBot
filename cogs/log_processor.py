@@ -11,7 +11,7 @@ from cogs.server_status import get_guild_servers
 from main import PoliciaSosView, get_guild_logger
 from utils import bus
 from utils.i18n import resolve_lang, t
-from utils.parsing import parse_destruction_line, resolve_map_from_tag
+from utils.parsing import contains_tripwire, parse_destruction_line, resolve_map_from_tag
 
 logger = logging.getLogger("ArkTribeBot")
 
@@ -95,11 +95,9 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
             if not texto_original and message.embeds and message.embeds[0].description:
                 texto_original = message.embeds[0].description
 
-            # Lectura case-insensitive
-            # Detección de tripwires (@policia / @log) y emoji 🔪
-            contains_tripwire = (
-                "@policia" in content_lower or "@log" in content_lower or "<@&" in content_lower
-            )
+            # Detección de tripwires (policia / log como palabra completa, sin "@")
+            # y emoji 🔪. Lectura case-insensitive.
+            has_tripwire = contains_tripwire(content_lower)
             contains_knife = (
                 "was :knife:" in content_lower
                 or "fue :knife:" in content_lower
@@ -147,8 +145,8 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
                         guild_log.error(f"[Destrucción] Error enviando alerta: {e}")
 
             if contains_knife:
-                # Procesamiento de SOS por tripwire (@policia / @log en el nombre del dino)
-                if contains_tripwire and sos_channel_id:
+                # Procesamiento de SOS por tripwire (policia / log en el nombre del dino)
+                if has_tripwire and sos_channel_id:
                     map_match = re.search(r"\((.*?)\)", texto_original)
                     map_name = map_match.group(1) if map_match else "Desconocido"
                     map_name = await self._resolve_map_name(guild_id, map_name)

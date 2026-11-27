@@ -19,6 +19,26 @@ _DESTRUCTION_RE = re.compile(
 )
 
 
+# Tags "chivato" en el nombre de un dino: si muere, se avisa en el canal SOS.
+# Van SIN "@" porque algunos servidores no escapan los símbolos en el log. Se
+# exige palabra completa para que "log" no salte dentro de "Logan" o "blog".
+# Un "@policia"/"@log" antiguo sigue casando ("@" no es carácter de palabra).
+TRIPWIRE_TAGS: tuple[str, ...] = ("policia", "policía", "log")
+_TRIPWIRE_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(tag) for tag in TRIPWIRE_TAGS) + r")\b",
+    re.IGNORECASE,
+)
+
+
+def contains_tripwire(text: str | None) -> bool:
+    """True si el texto contiene un tag chivato (``policia`` / ``log``) como
+    palabra completa, o una mención de rol ``<@&id>`` (servidores que
+    convierten el antiguo ``@policia`` en mención real)."""
+    if not text:
+        return False
+    return bool(_TRIPWIRE_RE.search(text)) or "<@&" in text
+
+
 def parse_destruction_line(text: str | None) -> tuple[str | None, str, str | None] | None:
     """Detecta una línea de "estructura destruida" en el log de tribu.
 

@@ -212,7 +212,7 @@ class ArkTribeBot(commands.Bot):
             "> 👁️ **K4Ultra Radar** — Sesiones, alianzas predichas y aliases\n"
             "> ☠️ **Blacklist** — Enemigos (KOS) y neutrales con enriquecimiento automático\n"
             "> 🛰️ **Scouting** — Bases enemigas con coords, amenaza e imagen\n"
-            "> 🚨 **SOS** — Alertas estructuradas + detector silencioso `@policia`\n"
+            "> 🚨 **SOS** — Alertas estructuradas + detector silencioso `policia` / `log`\n"
             "> 🔔 **Alarmas de Intrusos** — Vigilancia pasiva por mapa\n"
             "> 🧬 **Crianza** — 7 stats por dino + alarmas de impronta + log de mutas\n"
             "> 📝 **To-Do** — Tareas con multi-asignación y refresh automático\n"

@@ -19,8 +19,8 @@ Este canal es para **EMERGENCIAS REALES**. Úsalo con responsabilidad.
   - **Tipos disponibles:** :red_circle: Raideo · :orange_circle: FOB enemiga · :yellow_circle: Soaking · y más.
 - Cada SOS publicado lleva un botón **✅ Solucionado** que cualquiera puede pulsar para borrar el mensaje cuando termine la emergencia.
 
-### :man_police_officer: Chivatazo Silencioso (@policia / @log)
-Sistema pasivo de alarma. Si alguien en el juego mata a un dino cuyo nombre contiene `@policia` o `@log`, el **Log Processor** lo detecta en el canal de logs y publica automáticamente un aviso aquí. Útil para detectar infiltrados silenciosos sin que el atacante sepa que le has cazado.
+### :man_police_officer: Chivatazo Silencioso (policia / log)
+Sistema pasivo de alarma. Si alguien en el juego mata a un dino cuyo nombre contiene la palabra `policia` o `log` (sin `@`, mayúsculas indiferentes; ej. `Rex policia`), el **Log Processor** lo detecta en el canal de logs y publica automáticamente un aviso aquí. Útil para detectar infiltrados silenciosos sin que el atacante sepa que le has cazado.
 
 ### :hammer: Cajas-Trampa (SS Storage Box)
 Si destruyen una caja **SS Storage Box** con nombre, salta una alerta de **intruso en [nombre de la caja]** con el mapa resuelto a partir del tag del log (`(Abr)` → Aberration, `(Isl)` → The Island). Coloca cajas con nombre en zonas clave y sabrás al instante dónde están tocando.
