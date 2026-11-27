@@ -71,20 +71,16 @@ def build_blacklist_embed(rows: list, page: int = 0, lang: str = "es") -> discor
             map_txt = row["map"] or "???"
 
             try:
-                num = row['entry_number'] or row['id']
+                num = row["entry_number"] or row["id"]
             except (KeyError, IndexError):
-                num = row['id']
+                num = row["id"]
 
             if is_enemy == 1:
-                lines.append(
-                    f"> `#{str(num).zfill(3)}` 🔴 **{row['player']}** · {tribe_txt} · {map_txt}"
-                )
+                lines.append(f"> `#{str(num).zfill(3)}` 🔴 **{row['player']}** · {tribe_txt} · {map_txt}")
                 if nota_corta:
                     lines.append(f">  ╰ 📝 *{nota_corta}*")
             else:
-                lines.append(
-                    f"> `#{str(num).zfill(3)}` ⚪ **{row['player']}** · {tribe_txt} · {map_txt}"
-                )
+                lines.append(f"> `#{str(num).zfill(3)}` ⚪ **{row['player']}** · {tribe_txt} · {map_txt}")
                 if nota_corta:
                     lines.append(f">  ╰ 📝 *{nota_corta}*")
 
@@ -340,7 +336,7 @@ class AddBlacklistModal(discord.ui.Modal, title="Añadir a Blacklist"):
             (interaction.guild_id,),
         )
         row = await cursor.fetchone()
-        next_num = (row['max_num'] if row else 0) + 1
+        next_num = (row["max_num"] if row else 0) + 1
         await db.execute(
             "INSERT INTO blacklist (guild_id, player, tribe, map, notes, is_enemy, entry_number) VALUES (?, ?, ?, ?, ?, 1, ?)",
             (
@@ -1053,7 +1049,7 @@ class Warfare(commands.Cog):
                 (interaction.guild_id,),
             )
             max_row = await cursor2.fetchone()
-            next_num = (max_row['max_num'] if max_row else 0) + 1
+            next_num = (max_row["max_num"] if max_row else 0) + 1
             await db.execute(
                 "INSERT INTO blacklist (guild_id, player, tribe, map, notes, is_enemy, created_at, entry_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (

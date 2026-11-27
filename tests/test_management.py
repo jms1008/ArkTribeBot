@@ -60,7 +60,7 @@ async def test_claim_task_assigns_user_and_moves_to_in_progress(
 ):
     await mock_bot.init_mock_db()
     # Tarea preexistente sin asignar.
-    cursor = await mock_bot.db.execute(
+    await mock_bot.db.execute(
         "INSERT INTO todos (guild_id, task_number, tarea) VALUES (?, ?, ?)",
         (mock_interaction.guild_id, 1, "Construir torreta"),
     )
@@ -85,7 +85,7 @@ async def test_claim_task_toggles_off_when_already_assigned(
 ):
     """Pulsar 'Reclamar' dos veces como mismo usuario debe quitarlo de la lista."""
     await mock_bot.init_mock_db()
-    cursor = await mock_bot.db.execute(
+    await mock_bot.db.execute(
         "INSERT INTO todos (guild_id, task_number, tarea) VALUES (?, ?, ?)",
         (mock_interaction.guild_id, 1, "Tarea A"),
     )
@@ -134,7 +134,7 @@ async def test_claim_task_rejects_unknown_id(mgmt_cog, mock_interaction, mock_bo
 @pytest.mark.asyncio
 async def test_delete_task_removes_row(mgmt_cog, mock_interaction, mock_bot, _no_dashboard_refresh):
     await mock_bot.init_mock_db()
-    cursor = await mock_bot.db.execute(
+    await mock_bot.db.execute(
         "INSERT INTO todos (guild_id, task_number, tarea) VALUES (?, ?, ?)",
         (mock_interaction.guild_id, 1, "Tarea a borrar"),
     )
@@ -155,7 +155,7 @@ async def test_delete_task_removes_row(mgmt_cog, mock_interaction, mock_bot, _no
 async def test_delete_task_isolates_by_guild(mgmt_cog, mock_interaction, mock_bot, _no_dashboard_refresh):
     """Un usuario no puede borrar tareas de OTRO guild aunque conozca el ID."""
     await mock_bot.init_mock_db()
-    cursor = await mock_bot.db.execute(
+    await mock_bot.db.execute(
         "INSERT INTO todos (guild_id, task_number, tarea) VALUES (?, ?, ?)",
         (mock_interaction.guild_id + 1, 1, "De otro guild"),
     )

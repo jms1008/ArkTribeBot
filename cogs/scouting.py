@@ -95,9 +95,9 @@ class ScoutSelect(discord.ui.Select):
         options = []
         for row in chunk:
             try:
-                num = row['entry_number'] or row['id']
+                num = row["entry_number"] or row["id"]
             except (KeyError, IndexError):
-                num = row['id']
+                num = row["id"]
             options.append(
                 discord.SelectOption(
                     label=f"#{num} {row['tribu_enemiga'][:80]}",
@@ -124,7 +124,9 @@ class ScoutSelect(discord.ui.Select):
 
         scout_id = int(self.values[0])
         db = self.bot.db
-        c = await db.execute("SELECT * FROM scouts WHERE entry_number = ? AND guild_id = ?", (scout_id, interaction.guild_id))
+        c = await db.execute(
+            "SELECT * FROM scouts WHERE entry_number = ? AND guild_id = ?", (scout_id, interaction.guild_id)
+        )
         row = await c.fetchone()
 
         if not row:
@@ -147,9 +149,9 @@ class ScoutSelect(discord.ui.Select):
             f"> {notas}"
         )
         try:
-            _num = row['entry_number'] or row['id']
+            _num = row["entry_number"] or row["id"]
         except (KeyError, IndexError):
-            _num = row['id']
+            _num = row["id"]
         embed.set_footer(text=f"Scout #{_num:03d}  •  /scout borrar id:{_num} para eliminar")
 
         img_url = None
@@ -339,9 +341,9 @@ async def build_scout_embed_view(bot, rows: list, map_filter: str, page: int = 0
             notas_txt = f"\n>  ╰ 📝 *{notas[:50]}{'...' if len(notas) > 50 else ''}*" if notas else ""
 
             try:
-                _enum = row['entry_number'] or row['id']
+                _enum = row["entry_number"] or row["id"]
             except (KeyError, IndexError):
-                _enum = row['id']
+                _enum = row["id"]
             lines.append(f"> `#{_enum}` {prefix}**{row['tribu_enemiga']}**{link_img}")
             lines.append(f">  📍 `{row['coordenadas']}` · {threat_bar}{notas_txt}")
             lines.append("")
@@ -463,7 +465,9 @@ class DeleteScoutModal(discord.ui.Modal, title="Eliminar Scout"):
             except Exception as e:
                 logging.getLogger("ArkTribeBot").warning(f"No se pudo eliminar imagen del scout #{sid}: {e}")
 
-        await db.execute("DELETE FROM scouts WHERE entry_number = ? AND guild_id = ?", (sid, interaction.guild_id))
+        await db.execute(
+            "DELETE FROM scouts WHERE entry_number = ? AND guild_id = ?", (sid, interaction.guild_id)
+        )
         await db.commit()
 
         await interaction.response.send_message(f"🗑️ Scout **#{sid}** eliminado.", ephemeral=False)
@@ -733,7 +737,10 @@ class Scouting(commands.Cog):
 
         db = self.bot.db
         # Buscamos primero el scout sin filtrar por guild para diagnosticar si existe en otro lado
-        cursor = await db.execute("SELECT tribu_enemiga, mapa, guild_id FROM scouts WHERE entry_number = ? AND guild_id = ?", (id, interaction.guild_id))
+        cursor = await db.execute(
+            "SELECT tribu_enemiga, mapa, guild_id FROM scouts WHERE entry_number = ? AND guild_id = ?",
+            (id, interaction.guild_id),
+        )
         row = await cursor.fetchone()
 
         if not row:
@@ -808,7 +815,9 @@ class Scouting(commands.Cog):
 
         map_target = row[0]
 
-        await db.execute("DELETE FROM scouts WHERE entry_number = ? AND guild_id = ?", (id, interaction.guild_id))
+        await db.execute(
+            "DELETE FROM scouts WHERE entry_number = ? AND guild_id = ?", (id, interaction.guild_id)
+        )
         await db.commit()
 
         await interaction.response.send_message(t("scout.cmd.deleted", lang, id=id), ephemeral=False)
@@ -891,9 +900,9 @@ class Scouting(commands.Cog):
                 nota_corta = (notas[:50] + "...") if len(notas) > 50 else notas
                 map_prefix = f"**[{row['mapa']}]** " if target_map == "Global" else ""
                 try:
-                    _pnum = row['entry_number'] or row['id']
+                    _pnum = row["entry_number"] or row["id"]
                 except (KeyError, IndexError):
-                    _pnum = row['id']
+                    _pnum = row["id"]
                 lines.append(f"`#{_pnum:03d}` 🏴 {map_prefix}**{row['tribu_enemiga']}**")
                 lines.append(f"  📍 `{row['coordenadas']}`  ·  {threat_bar}")
                 if nota_corta:

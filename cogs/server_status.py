@@ -1,9 +1,9 @@
 import asyncio
 import logging
 import socket
-import aiohttp
 
 import a2s
+import aiohttp
 import aiosqlite
 import discord
 from discord import app_commands
@@ -59,8 +59,10 @@ class MockA2SInfo:
         self.max_players = max_players
         self.ping = 0.0
 
+
 async def _fetch_from_battlemetrics(ip: str, port: int):
     import urllib.parse
+
     try:
         resolved_ip = socket.gethostbyname(ip)
     except Exception:
@@ -75,17 +77,20 @@ async def _fetch_from_battlemetrics(ip: str, port: int):
                 data = await resp.json()
                 for s in data.get("data", []):
                     attrs = s.get("attributes", {})
-                    if attrs.get("ip") == resolved_ip and (attrs.get("port") == port or attrs.get("portQuery") == port):
+                    if attrs.get("ip") == resolved_ip and (
+                        attrs.get("port") == port or attrs.get("portQuery") == port
+                    ):
                         info = MockA2SInfo(
                             map_name=attrs.get("details", {}).get("map", "Unknown"),
                             player_count=attrs.get("players", 0),
-                            max_players=attrs.get("maxPlayers", 0)
+                            max_players=attrs.get("maxPlayers", 0),
                         )
                         logger.debug(f"[BM Fallback] {ip}:{port} -> {info.map_name} ({info.player_count}p)")
                         return info, []
             else:
                 logger.warning(f"[BM Fallback] HTTP {resp.status} para {url}")
     raise TimeoutError(f"Servidor {ip}:{port} no encontrado en Battlemetrics")
+
 
 async def _fetch_single_server(name: str, ip: str, port: int, game_mode: str = None):
     """Consulta A2S de un solo servidor con semáforo global, con fallback a Battlemetrics."""
@@ -100,7 +105,6 @@ async def _fetch_single_server(name: str, ip: str, port: int, game_mode: str = N
             return info, players
         except Exception:
             return await _fetch_from_battlemetrics(ip, port)
-
 
 
 async def query_all_servers(bot, guild_id: int, servers: dict = None) -> dict:
@@ -211,7 +215,6 @@ class ServerStatus(commands.Cog):
             return None
 
         ip, port = servers[server_name]
-        address = (ip, port)
 
         game_mode = await get_game_mode(self.bot, guild_id)
 
