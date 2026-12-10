@@ -22,9 +22,9 @@ Este canal es para **EMERGENCIAS REALES**. Úsalo con responsabilidad.
 ### :man_police_officer: Chivatazo Silencioso (policia / log)
 Sistema pasivo de alarma. Si alguien en el juego mata a un dino cuyo nombre contiene la palabra `policia` o `log` (sin `@`, mayúsculas indiferentes; ej. `Rex policia`), el **Log Processor** lo detecta en el canal de logs y publica automáticamente un aviso aquí. Útil para detectar infiltrados silenciosos sin que el atacante sepa que le has cazado.
 
-### :hammer: Cajas-Trampa (SS Storage Box)
-Si destruyen una caja **SS Storage Box** con nombre, salta una alerta de **intruso en [nombre de la caja]** con el mapa resuelto a partir del tag del log (`(Abr)` → Aberration, `(Isl)` → The Island). Coloca cajas con nombre en zonas clave y sabrás al instante dónde están tocando.
-- **Solo** las `SS Storage Box` disparan la alerta — el resto de estructuras destruidas (muros, puertas...) se ignoran para no generar ruido en cada raid.
+### :hammer: Estructuras-Trampa (SS Storage Box / log)
+Si destruyen una caja **SS Storage Box** con nombre, o **cualquier estructura con `log` o `policia` en el nombre** (ej. una caja llamada `log`), salta una alerta de **intruso en [nombre]** con el mapa resuelto a partir del tag del log (`(Abr)` → Aberration, `(Isl)` → The Island). Coloca estructuras con nombre en zonas clave y sabrás al instante dónde están tocando.
+- **Solo** esas estructuras disparan la alerta — el resto de estructuras destruidas (muros, puertas...) se ignoran para no generar ruido en cada raid.
 - **Anti-spam:** máximo una alerta cada 10 min por la misma caja.
 
 ### :bell: Relación con Alarmas de Intrusos

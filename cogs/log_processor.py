@@ -11,7 +11,13 @@ from cogs.server_status import get_guild_servers
 from main import PoliciaSosView, get_guild_logger
 from utils import bus
 from utils.i18n import resolve_lang, t
-from utils.parsing import contains_tripwire, parse_destruction_line, resolve_map_from_tag
+from utils.parsing import (
+    contains_tripwire,
+    is_destruction_alert,
+    normalize_map_tag,
+    parse_destruction_line,
+    resolve_map_from_tag,
+)
 
 logger = logging.getLogger("ArkTribeBot")
 
@@ -19,12 +25,6 @@ logger = logging.getLogger("ArkTribeBot")
 # tira decenas de líneas "was destroyed!" seguidas — sin esto, el canal SOS se
 # llenaría de @here.
 DESTRUCTION_ALERT_COOLDOWN_S = 600
-
-# Solo este tipo de estructura dispara la alerta de destrucción: las cajas
-# SS Storage Box con nombre actúan como trampas señalizadoras colocadas a
-# propósito. El resto de estructuras destruidas (muros, puertas...) se ignoran
-# para no generar ruido en cada raid.
-DESTRUCTION_ALERT_TYPE = "ss storage box"
 
 
 class LogProcessor(commands.Cog, name="LogProcessor"):
@@ -105,17 +105,13 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
                 or "fue 🔪" in content_lower
             )
 
-            # --- Detección de ESTRUCTURAS DESTRUIDAS (solo SS Storage Box) ---
+            # --- Detección de ESTRUCTURAS DESTRUIDAS ---
             # Ej.: "(Abr) Day 1, 09:47: Your 'GLOWTAIL WALL (SS Storage Box) (Unlocked) ' was destroyed!"
-            # → alerta de intruso en GLOWTAIL WALL de Aberration. Otros tipos de
-            # estructura (muros, puertas...) se ignoran a propósito.
+            # o "(Tribu - FJ) Day 4411, 14:53: X - Lvl 138 (Tribu) destroyed your 'log (Storage Box)'!"
+            # Solo avisan las SS Storage Box y las estructuras con tag chivato
+            # (log / policia) en el nombre; el resto de una raid se ignora.
             destruction = parse_destruction_line(texto_original)
-            if (
-                destruction
-                and sos_channel_id
-                and destruction[2]
-                and destruction[2].strip().lower() == DESTRUCTION_ALERT_TYPE
-            ):
+            if destruction and sos_channel_id and is_destruction_alert(destruction[1], destruction[2]):
                 map_abbrev, structure, _stype = destruction
                 map_name = await self._resolve_map_name(guild_id, map_abbrev)
 
@@ -148,8 +144,8 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
                 # Procesamiento de SOS por tripwire (policia / log en el nombre del dino)
                 if has_tripwire and sos_channel_id:
                     map_match = re.search(r"\((.*?)\)", texto_original)
-                    map_name = map_match.group(1) if map_match else "Desconocido"
-                    map_name = await self._resolve_map_name(guild_id, map_name)
+                    map_tag = normalize_map_tag(map_match.group(1)) if map_match else None
+                    map_name = await self._resolve_map_name(guild_id, map_tag or "Desconocido")
                     try:
                         sos_channel = self.bot.get_channel(sos_channel_id) or await self.bot.fetch_channel(
                             sos_channel_id

@@ -5,6 +5,8 @@ import pytest
 from utils.parsing import (
     ALLOWED_BLACKLIST_FIELDS,
     ALLOWED_DINO_STATS,
+    is_destruction_alert,
+    normalize_map_tag,
     parse_battlemetrics,
     parse_destruction_line,
     resolve_map_from_tag,
@@ -40,6 +42,50 @@ class TestParseDestructionLine:
         line = "(abr) day 9, 01:00: your 'wall sur (Wooden Wall)' WAS DESTROYED!"
         assert parse_destruction_line(line) == ("abr", "wall sur", "Wooden Wall")
 
+    def test_attacker_format_with_tribe_prefix(self):
+        """Formato de otros clústeres: atacante + 'destroyed your' y prefijo
+        'tribu - mapa' (el mapa es el último segmento)."""
+        line = (
+            "(TribeLgg Drakoria - FJ) Day 4411, 14:53: Iscyen - Lvl 138 (Corpse Party) "
+            "destroyed your 'log (Storage Box)'!"
+        )
+        assert parse_destruction_line(line) == ("FJ", "log", "Storage Box")
+
+    def test_attacker_format_without_prefix(self):
+        line = "Day 7, 10:00: Bob - Lvl 50 (Malos) destroyed your 'Muro (Metal Wall)'!"
+        assert parse_destruction_line(line) == (None, "Muro", "Metal Wall")
+
+
+class TestNormalizeMapTag:
+    @pytest.mark.parametrize(
+        "tag,expected",
+        [
+            ("Abr", "Abr"),
+            ("TribeLgg Drakoria - FJ", "FJ"),
+            ("  Isl  ", "Isl"),
+            ("", None),
+            (None, None),
+        ],
+    )
+    def test_normalize(self, tag, expected):
+        assert normalize_map_tag(tag) == expected
+
+
+class TestIsDestructionAlert:
+    @pytest.mark.parametrize(
+        "name,stype,expected",
+        [
+            ("GLOWTAIL WALL", "SS Storage Box", True),  # caja-trampa SS
+            ("log", "Storage Box", True),  # tag chivato en el nombre
+            ("Muro policia", "Metal Wall", True),
+            ("Caja normal", "Storage Box", False),
+            ("Logan", "Storage Box", False),  # subcadena, no palabra
+            ("Muro", None, False),
+        ],
+    )
+    def test_alert_rule(self, name, stype, expected):
+        assert is_destruction_alert(name, stype) is expected
+
 
 class TestResolveMapFromTag:
     # Cluster realista (los nombres configurados en battlemetrics_urls).
@@ -70,6 +116,7 @@ class TestResolveMapFromTag:
             ("Cen", "The Center"),
             ("Abr", "Aberration"),
             ("Fjo", "Fjordur"),
+            ("FJ", "Fjordur"),
             ("Isl", "The Island"),
             ("Rag", "Ragnarok"),
             # Tags probables de los 3 mapas pendientes de confirmar.

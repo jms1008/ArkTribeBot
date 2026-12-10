@@ -7,16 +7,35 @@ from __future__ import annotations
 
 import re
 
-# Línea de tribu de "estructura destruida". Ejemplo real:
+# Línea de tribu de "estructura destruida". Hay dos formatos reales:
 #   (Abr) Day 1, 09:47: Your 'GLOWTAIL WALL (SS Storage Box) (Unlocked) ' was destroyed!
-# El prefijo "(Abr)" es el tag del servidor/mapa que añade el webhook (opcional).
+#   (TribeLgg Drakoria - FJ) Day 4411, 14:53: Iscyen - Lvl 138 (Corpse Party) destroyed your 'log (Storage Box)'!
+# El prefijo entre paréntesis lo añade el webhook (opcional): solo el tag del
+# mapa ("Abr") o "tribu - mapa" ("TribeLgg Drakoria - FJ"); ver normalize_map_tag.
 _DESTRUCTION_RE = re.compile(
-    r"(?:\((?P<map>[^)]{1,20})\)\s*)?"  # tag de mapa opcional al inicio
-    r"Day\s+\d+,\s*[\d:]+:\s*"  # "Day 1, 09:47:"
-    r"Your\s+'(?P<name>.+?)'\s+"  # nombre entre comillas simples
-    r"(?:was destroyed|fue destruid[oa])!",  # EN / ES
+    r"(?:\((?P<map>[^()]{1,60})\)\s*)?"  # prefijo de mapa opcional al inicio
+    r"(?:Day|D[ií]a)\s+\d+,\s*[\d:]+:\s*"  # "Day 1, 09:47:"
+    r"(?:"
+    r"Your\s+'(?P<name>.+?)'\s+(?:was destroyed|fue destruid[oa])"  # pasiva
+    r"|.*?\b(?:destroyed your|destruy[oó] tu)\s+'(?P<name2>.+?)'"  # con atacante
+    r")\s*!",
     re.IGNORECASE,
 )
+
+
+def normalize_map_tag(tag: str | None) -> str | None:
+    """Extrae el tag de mapa del prefijo que añade el webhook del log.
+
+    Algunos clústeres solo ponen el mapa (``"Abr"``); otros ponen
+    ``"tribu - mapa"`` (``"TribeLgg Drakoria - FJ"``). En ese caso el mapa es el
+    último segmento tras ``" - "``.
+    """
+    if not tag:
+        return None
+    tag = tag.strip()
+    if " - " in tag:
+        tag = tag.rsplit(" - ", 1)[1].strip()
+    return tag or None
 
 
 # Tags "chivato" en el nombre de un dino: si muere, se avisa en el canal SOS.
@@ -53,14 +72,28 @@ def parse_destruction_line(text: str | None) -> tuple[str | None, str, str | Non
     m = _DESTRUCTION_RE.search(text)
     if not m:
         return None
-    raw_name = m.group("name")
+    raw_name = m.group("name") or m.group("name2")
     clean_name = raw_name.split(" (", 1)[0].strip()
     if not clean_name:
         clean_name = raw_name.strip()
     type_match = re.search(r"\(([^)]+)\)", raw_name)
     structure_type = type_match.group(1).strip() if type_match else None
-    map_abbrev = m.group("map")
-    return (map_abbrev.strip() if map_abbrev else None, clean_name, structure_type)
+    return (normalize_map_tag(m.group("map")), clean_name, structure_type)
+
+
+# Tipo de estructura que siempre dispara la alerta de destrucción (cajas
+# SS Storage Box con nombre colocadas como trampa señalizadora).
+DESTRUCTION_ALERT_TYPE = "ss storage box"
+
+
+def is_destruction_alert(structure: str, structure_type: str | None) -> bool:
+    """True si la destrucción de esta estructura debe avisar en el SOS: es una
+    SS Storage Box o su nombre lleva un tag chivato (``log`` / ``policia``),
+    igual que los dinos. Solo se mira el nombre de la estructura, no la línea
+    entera, para que una tribu atacante llamada "Log" no dispare la alerta."""
+    if structure_type and structure_type.strip().lower() == DESTRUCTION_ALERT_TYPE:
+        return True
+    return contains_tripwire(structure)
 
 
 # Artículos a ignorar al casar tags de mapa contra nombres de servidor.
@@ -76,6 +109,7 @@ KNOWN_MAP_TAGS: dict[str, tuple[str, ...]] = {
     "ci": ("Crystal Isles",),
     "cry": ("Crystal Isles",),
     "ext": ("Extinction",),
+    "fj": ("Fjordur",),
     "fjo": ("Fjordur",),
     "gen": ("Gen1", "Genesis 1", "Genesis"),
     "gn2": ("Gen2", "Genesis 2"),

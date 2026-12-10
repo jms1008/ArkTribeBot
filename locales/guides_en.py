@@ -22,9 +22,9 @@ This channel is for **REAL EMERGENCIES**. Use it responsibly.
 ### :man_police_officer: Silent Tip-off (policia / log)
 Passive alarm system. If someone in-game kills a dino whose name contains the word `policia` or `log` (no `@`, case-insensitive; e.g. `Rex log`), the **Log Processor** detects it in the logs channel and automatically posts a warning here. Useful to detect silent infiltrators without the attacker knowing you caught them.
 
-### :hammer: Trap Boxes (SS Storage Box)
-If a named **SS Storage Box** gets destroyed, an **intruder at [box name]** alert fires, with the map resolved from the log tag (`(Abr)` → Aberration, `(Isl)` → The Island). Place named boxes at key spots and you'll instantly know where they're hitting.
-- **Only** `SS Storage Box` triggers the alert — other destroyed structures (walls, gates...) are ignored to avoid noise during raids.
+### :hammer: Trap Structures (SS Storage Box / log)
+If a named **SS Storage Box** gets destroyed, or **any structure with `log` or `policia` in its name** (e.g. a box called `log`), an **intruder at [name]** alert fires, with the map resolved from the log tag (`(Abr)` → Aberration, `(Isl)` → The Island). Place named structures at key spots and you'll instantly know where they're hitting.
+- **Only** those structures trigger the alert — other destroyed structures (walls, gates...) are ignored to avoid noise during raids.
 - **Anti-spam:** at most one alert every 10 min for the same box.
 
 ### :bell: Relation to Intruder Alarms
