@@ -358,10 +358,13 @@ async def update_scout_dashboards(bot, guild_id: int, target_map=None, page: int
     """Actualiza los dashboards. target_map es el mapa que ha sufrido cambios (o None si unknown)."""
 
     db = bot.db
-    # Actualización dual: Dashboards Globales y Dashboards del mapa afectado
+    # Actualización dual: Dashboards Globales y Dashboards del mapa afectado.
+    # map_filter NULL = dashboard creado por /inicio_ark antes de guardar el
+    # filtro: se trata como Global.
     if target_map:
         cursor = await db.execute(
-            "SELECT * FROM scout_messages WHERE guild_id = ? AND (map_filter = ? OR map_filter = 'Global')",
+            "SELECT * FROM scout_messages WHERE guild_id = ? "
+            "AND (map_filter = ? OR map_filter = 'Global' OR map_filter IS NULL)",
             (
                 guild_id,
                 target_map,
@@ -377,7 +380,7 @@ async def update_scout_dashboards(bot, guild_id: int, target_map=None, page: int
     messages_to_remove = []
 
     for dash in dashboards:
-        map_filter = dash["map_filter"]
+        map_filter = dash["map_filter"] or "Global"
 
         # Omitimos la recarga completa aquí; simplemente usamos build_scout_embed_view
         # Necesitamos cargar las 'rows' para este dashboard concreto
@@ -615,7 +618,7 @@ class Scouting(commands.Cog):
 
         db = self.bot.db
         await db.execute(
-            "INSERT INTO scout_messages (guild_id, channel_id, message_id) VALUES (?, ?, ?)",
+            "INSERT INTO scout_messages (guild_id, channel_id, message_id, map_filter) VALUES (?, ?, ?, 'Global')",
             (guild_id, channel.id, msg.id),
         )
         await db.commit()

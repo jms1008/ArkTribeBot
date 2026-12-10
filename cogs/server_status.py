@@ -155,7 +155,11 @@ async def query_all_servers(bot, guild_id: int, servers: dict = None) -> dict:
                     "error": None,
                 }
             except Exception as e:
-                return map_name, {"info": None, "players": [], "error": str(e), "address": f"{ip}:{port}"}
+                # str(TimeoutError()) es "" → sin el nombre de la clase, el error
+                # sería falsy y el servidor caído se trataría como online (y en
+                # ASA rompía el guardado de la caché con KeyError 'player_count').
+                err = str(e) or type(e).__name__
+                return map_name, {"info": None, "players": [], "error": err, "address": f"{ip}:{port}"}
 
         tasks = [_query_one(n, ip, port) for n, (ip, port) in to_fetch.items()]
         fetched = await asyncio.gather(*tasks)

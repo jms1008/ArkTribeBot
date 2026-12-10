@@ -91,6 +91,33 @@ async def test_update_dashboards_handles_empty_state(scouting_cog, mock_bot):
 
 
 @pytest.mark.asyncio
+async def test_update_dashboards_null_map_filter_is_global(scouting_cog, mock_bot, mocker):
+    """Los dashboards creados por /inicio_ark guardaban map_filter NULL y el
+    refresco petaba con 'NoneType' object has no attribute 'upper'. Ahora se
+    tratan como Global y se editan (también al refrescar por un mapa concreto)."""
+    await mock_bot.init_mock_db()
+    await mock_bot.db.execute(
+        "INSERT INTO scout_messages (guild_id, channel_id, message_id, map_filter) VALUES (?, ?, ?, NULL)",
+        (12345, 111, 222),
+    )
+    await mock_bot.db.commit()
+
+    message = mocker.MagicMock()
+    message.edit = mocker.AsyncMock()
+    channel = mocker.MagicMock()
+    channel.fetch_message = mocker.AsyncMock(return_value=message)
+    mocker.patch.object(mock_bot, "get_channel", return_value=channel)
+
+    await update_scout_dashboards(mock_bot, 12345)
+    await update_scout_dashboards(mock_bot, 12345, "Ragnarok")
+
+    assert message.edit.await_count == 2
+    # El dashboard sigue registrado (no se trató como mensaje perdido).
+    rows = await mock_bot.db.fetchall("SELECT id FROM scout_messages WHERE guild_id = 12345")
+    assert len(rows) == 1
+
+
+@pytest.mark.asyncio
 async def test_scouts_are_guild_isolated(mock_bot):
     """Un scout de un guild no debe filtrarse al consultar otro."""
     await mock_bot.init_mock_db()

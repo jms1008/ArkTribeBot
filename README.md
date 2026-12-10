@@ -3,7 +3,7 @@
 [![ARK Tribe Bot](https://img.shields.io/badge/ARK-Tribe%20Bot-358750?style=for-the-badge&logo=discord)](https://github.com/jms1008/ArkTribeBot)
 [![Version](https://img.shields.io/badge/version-3.1.0-blue?style=for-the-badge)](https://github.com/jms1008/ArkTribeBot/releases)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-red.svg?style=for-the-badge)](https://www.gnu.org/licenses/agpl-3.0)
-[![Tests](https://img.shields.io/badge/tests-228%20passing-brightgreen?style=for-the-badge)](https://github.com/jms1008/ArkTribeBot/actions)
+[![Tests](https://img.shields.io/badge/tests-230%20passing-brightgreen?style=for-the-badge)](https://github.com/jms1008/ArkTribeBot/actions)
 [![Python](https://img.shields.io/badge/python-3.12+-yellow?style=for-the-badge&logo=python)](https://www.python.org/)
 
 **ArkTribeBot** es un sistema de gestión integral para clusters de **ARK: Survival Ascended / Evolved**. Actúa como un centro de mando asíncrono que coordina las operaciones de guerra, crianza, espionaje y administración de la tribu a través de una interfaz interactiva en Discord. **Bilingüe (Español/Inglés)** por servidor y por usuario.
@@ -128,7 +128,7 @@ Información necesaria para autohospedar y mantener el bot.
 * **Python 3.12** + **discord.py ≥ 2.7** (slash commands con grupos anidados, Views persistentes, Modals).
 * **aiosqlite** con WAL — conexión persistente compartida (`bot.db`).
 * **python-a2s** — Steam Query Protocol con caché compartido de 90 s.
-* **pytest + pytest-asyncio** — **228 tests** en CI (`asyncio_mode = auto`).
+* **pytest + pytest-asyncio** — **230 tests** en CI (`asyncio_mode = auto`).
 * **ruff** + **pre-commit** — lint y formato automáticos.
 
 ### Arquitectura (resumen)
@@ -149,7 +149,7 @@ cogs/
   admin / alarma / backup / breeding / daily_points / events
   k4ultra/  (paquete: cog · embeds · sessions · relationships · ui)
   log_processor / management / scouting / server_status / warfare
-tests/                   → 228 tests
+tests/                   → 230 tests
 .github/
   workflows/tests.yml    → pytest en cada push/PR
   workflows/deploy.yml   → SSH deploy a producción al hacer push a main
@@ -186,7 +186,7 @@ Invita al bot con permiso integral `519168` para asegurar el funcionamiento de V
 ### Tests y CI
 
 ```bash
-python -m pytest tests/ -v       # 228 tests, ~17 s
+python -m pytest tests/ -v       # 230 tests, ~17 s
 python -m ruff check . --fix     # lint + autofix
 python -m ruff format .          # format
 pre-commit install               # hook local opcional

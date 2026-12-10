@@ -26,6 +26,22 @@ async def test_get_server_embed_offline(status_cog):
 
 
 @pytest.mark.asyncio
+async def test_query_all_servers_timeout_is_an_error(mock_bot, mocker):
+    """Un TimeoutError() tiene str vacío: el resultado debe seguir marcado como
+    error (antes quedaba "error": "" y el servidor caído pasaba por online)."""
+    from cogs import server_status
+
+    await mock_bot.init_mock_db()
+    server_status._a2s_cache.clear()
+    mocker.patch("cogs.server_status._fetch_single_server", side_effect=TimeoutError())
+
+    results = await server_status.query_all_servers(mock_bot, 1, {"Fjo": ("1.2.3.4", 7777)})
+
+    assert results["Fjo"]["error"] == "TimeoutError"
+    server_status._a2s_cache.clear()
+
+
+@pytest.mark.asyncio
 async def test_status_command(status_cog, mock_interaction, mock_bot, mocker):
     """El comando /status delega correctamente en get_server_embed con los servidores del guild."""
     # Usamos bot.db real para que get_guild_servers funcione sin mocks frágiles.
