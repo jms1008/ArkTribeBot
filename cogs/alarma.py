@@ -2,7 +2,7 @@ import json
 import logging
 import time
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 import aiosqlite
 import discord
@@ -93,7 +93,7 @@ async def _deliver_intruder_alert(bot, guild_id: int, user_id: int, map_name: st
     """
     db = bot.db
     lang = await resolve_lang(bot, guild_id, "command", user_id)
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     now_iso = now.strftime("%Y-%m-%d %H:%M:%S")
     # Epoch para timestamps de Discord (<t:..:t>): cada cliente lo muestra en
     # su hora local, independientemente de la zona horaria del servidor.
@@ -119,7 +119,7 @@ async def _deliver_intruder_alert(bot, guild_id: int, user_id: int, map_name: st
     reuse = False
     if row and row["message_id"] and row["updated_at"]:
         try:
-            stored = datetime.fromisoformat(row["updated_at"]).replace(tzinfo=UTC)
+            stored = datetime.fromisoformat(row["updated_at"]).replace(tzinfo=timezone.utc)
             age_min = (now - stored).total_seconds() / 60
             reuse = age_min < ALERT_REUSE_WINDOW_MIN
         except ValueError:
