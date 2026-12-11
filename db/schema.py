@@ -389,6 +389,26 @@ TABLES: list[str] = [
         PRIMARY KEY (guild_id, user_id)
     )
     """,
+    # Mensajes de soporte: en el canal de logs, los mensajes de personas que
+    # empiezan por "." se guardan aquí para el panel web (que la lee en solo
+    # lectura). Los nombres de columna son un contrato con el panel: no cambiar.
+    # creado_en en segundos unix UTC; copia_mensaje_id es el mensaje del canal de
+    # copias con las imágenes re-subidas (NULL si no hubo copia).
+    """
+    CREATE TABLE IF NOT EXISTS soporte_mensajes (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id         INTEGER NOT NULL,
+        canal_id         INTEGER NOT NULL,
+        mensaje_id       INTEGER NOT NULL UNIQUE,
+        autor_id         INTEGER NOT NULL,
+        autor_nombre     TEXT    NOT NULL,
+        autor_avatar     TEXT,
+        texto            TEXT    NOT NULL,
+        n_imagenes       INTEGER NOT NULL DEFAULT 0,
+        copia_mensaje_id INTEGER,
+        creado_en        INTEGER NOT NULL
+    )
+    """,
 ]
 
 
@@ -448,6 +468,7 @@ INDEXES: list[str] = [
     "CREATE INDEX IF NOT EXISTS idx_event_options_event        ON event_options(event_id)",
     "CREATE INDEX IF NOT EXISTS idx_scouts_guild_map           ON scouts(guild_id, mapa)",
     "CREATE INDEX IF NOT EXISTS idx_dinos_guild_especie        ON dinos(guild_id, especie)",
+    "CREATE INDEX IF NOT EXISTS idx_soporte_guild_fecha        ON soporte_mensajes(guild_id, creado_en)",
 ]
 
 

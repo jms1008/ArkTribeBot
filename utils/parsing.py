@@ -237,6 +237,38 @@ def parse_battlemetrics(bm_string: str | None) -> dict[str, tuple[str, int]]:
     return servers
 
 
+# --- Mensajes de soporte en el canal de logs ---
+# Un mensaje de una persona que empieza por "." es soporte para el panel web.
+# No lo son ".." / "..." (puntos suspensivos) ni "." + dígito (".5", decimales).
+
+SOPORTE_IMAGE_TYPES: frozenset[str] = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
+SOPORTE_MAX_IMAGES = 4
+SOPORTE_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+def extract_soporte_text(content: str | None) -> str | None:
+    """Devuelve el texto de soporte (sin el "." inicial y recortado) o ``None``
+    si el mensaje no es de soporte. Puede devolver ``""`` (solo "."): quien llama
+    decide si lo guarda según haya imágenes o no."""
+    if not content:
+        return None
+    text = content.lstrip()
+    if not text.startswith("."):
+        return None
+    rest = text[1:]
+    if rest.startswith(".") or (rest[:1].isdigit()):
+        return None
+    return rest.strip()
+
+
+def is_soporte_image(content_type: str | None, size: int | None) -> bool:
+    """Adjunto válido para soporte: PNG/JPEG/WEBP/GIF de hasta 10 MB."""
+    if not content_type:
+        return False
+    mime = content_type.split(";", 1)[0].strip().lower()
+    return mime in SOPORTE_IMAGE_TYPES and (size or 0) <= SOPORTE_MAX_IMAGE_BYTES
+
+
 # Campos permitidos en UPDATE dinámico de blacklist (whitelist anti-inyección).
 ALLOWED_BLACKLIST_FIELDS: frozenset[str] = frozenset(
     {"player", "tribe", "map", "notes", "is_enemy", "last_seen", "total_hours"}

@@ -12,8 +12,11 @@ from main import PoliciaSosView, get_guild_logger
 from utils import bus
 from utils.i18n import resolve_lang, t
 from utils.parsing import (
+    SOPORTE_MAX_IMAGES,
     contains_tripwire,
+    extract_soporte_text,
     is_destruction_alert,
+    is_soporte_image,
     normalize_map_tag,
     parse_destruction_line,
     resolve_map_from_tag,
@@ -39,6 +42,76 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
         self.logger = logging.getLogger("ArkTribeBot.LogProcessor")
         # (guild_id, mapa, estructura) → epoch de la última alerta enviada.
         self._destruction_alerted: dict[tuple, float] = {}
+
+    async def _handle_soporte(self, message: discord.Message, upload_channel_id: int | None) -> bool:
+        """Guarda un mensaje de soporte del canal de logs en ``soporte_mensajes``.
+
+        Devuelve True si el mensaje es de soporte (guardado o ignorado por vacío):
+        en ese caso no debe seguir al procesado de logs del juego.
+        Solo cuenta lo escrito por personas: ni bots ni webhooks (los logs del
+        juego y las respuestas del panel llegan por ahí).
+        """
+        if message.author.bot or message.webhook_id is not None:
+            return False
+        texto = extract_soporte_text(message.content)
+        if texto is None:
+            return False
+
+        imagenes = [a for a in message.attachments if is_soporte_image(a.content_type, a.size)]
+        imagenes = imagenes[:SOPORTE_MAX_IMAGES]
+        if not texto and not imagenes:
+            return True  # Solo "." sin nada más: se ignora.
+
+        guild_id = message.guild.id
+        autor = message.author
+
+        # Re-subida de las imágenes en UN mensaje al canal de copias (como el
+        # scouting) para que las URLs no caduquen. Si falla, el panel usará el
+        # mensaje original.
+        copia_mensaje_id = None
+        if imagenes and upload_channel_id:
+            try:
+                canal = self.bot.get_channel(upload_channel_id) or await self.bot.fetch_channel(
+                    upload_channel_id
+                )
+                files = [await a.to_file() for a in imagenes]
+                copia = await canal.send(f"📨 Soporte — {autor.display_name}", files=files)
+                copia_mensaje_id = copia.id
+            except Exception as e:
+                self.logger.error(f"[Soporte] Error copiando imágenes del mensaje {message.id}: {e}")
+
+        avatar = getattr(autor, "display_avatar", None)
+        try:
+            await self.bot.db.execute(
+                """
+                INSERT OR IGNORE INTO soporte_mensajes (
+                    guild_id, canal_id, mensaje_id, autor_id, autor_nombre, autor_avatar,
+                    texto, n_imagenes, copia_mensaje_id, creado_en
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    guild_id,
+                    message.channel.id,
+                    message.id,
+                    autor.id,
+                    autor.display_name,
+                    str(avatar.url) if avatar else None,
+                    texto,
+                    len(imagenes),
+                    copia_mensaje_id,
+                    int(message.created_at.timestamp()),
+                ),
+            )
+            await self.bot.db.commit()
+        except Exception as e:
+            self.logger.error(f"[Soporte] Error guardando el mensaje {message.id}: {e}")
+            return True
+
+        try:
+            await message.add_reaction("📨")
+        except discord.HTTPException as e:
+            self.logger.warning(f"[Soporte] No se pudo reaccionar al mensaje {message.id}: {e}")
+        return True
 
     async def _resolve_map_name(self, guild_id: int, abbrev: str | None) -> str:
         """Convierte el tag de mapa del log ("Abr", "Isl") en el nombre completo
@@ -71,7 +144,7 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
         if guild_id:
             guild_log = get_guild_logger(guild_id)
             config = await self.bot.db.fetchone(
-                "SELECT log_channel_id, sos_channel_id FROM guild_config WHERE guild_id = ?",
+                "SELECT log_channel_id, sos_channel_id, upload_channel_id FROM guild_config WHERE guild_id = ?",
                 (guild_id,),
             )
             if config:
@@ -81,6 +154,12 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
                     is_log_channel = True
 
         if is_log_channel:
+            # Mensajes de soporte ("." inicial, escritos por una persona): se guardan
+            # para el panel y NO pasan al procesado de logs (no deben disparar
+            # tripwires por contener "log" o "policia").
+            if await self._handle_soporte(message, config["upload_channel_id"]):
+                return
+
             # Extraer texto de Embeds enviados por webhooks/bots de logs
             content_lower = message.content.lower()
             if message.embeds:
