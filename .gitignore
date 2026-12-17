@@ -24,3 +24,7 @@ backups/
 
 # Contexto de desarrollo local
 CLAUDE.md
+
+# Ficheros auxiliares de SQLite en modo WAL
+*.db-wal
+*.db-shm
