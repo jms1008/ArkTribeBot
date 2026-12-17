@@ -186,7 +186,7 @@ Invita al bot con permiso integral `519168` para asegurar el funcionamiento de V
 ### Tests y CI
 
 ```bash
-python -m pytest tests/ -v       # 271 tests, ~17 s
+python -m pytest tests/ -v       # 271 tests, ~4 s
 python -m ruff check . --fix     # lint + autofix
 python -m ruff format .          # format
 pre-commit install               # hook local opcional

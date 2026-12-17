@@ -21,14 +21,65 @@ def _clear_i18n_cache():
     i18n.invalidate_lang_cache()
 
 
+@pytest.fixture(autouse=True)
+def _no_battlemetrics(monkeypatch):
+    """Sin red en los tests: cuando un test hace fallar A2S, server_status cae al
+    fallback de Battlemetrics, que resolvía DNS y llamaba a su API real (lento y
+    dependiente de internet). Aquí el fallback siempre falla como sin conexión.
+
+    Se parchea a nivel de librería (socket / aiohttp) y no la función del cog:
+    test_cog_loading recarga los cogs con load_extensions() y un parche sobre
+    el módulo nuevo no alcanzaría a las funciones ya importadas del antiguo."""
+    import socket
+
+    import aiohttp
+
+    def _no_dns(host, *args, **kwargs):
+        raise OSError(f"DNS desactivado en tests ({host})")
+
+    class _OfflineSession:
+        def __init__(self, *args, **kwargs):
+            raise aiohttp.ClientConnectionError("Red desactivada en tests")
+
+    monkeypatch.setattr(socket, "gethostbyname", _no_dns)
+    monkeypatch.setattr(aiohttp, "ClientSession", _OfflineSession)
+
+
+@pytest.fixture(scope="session")
+def schema_template(tmp_path_factory) -> str:
+    """Base de datos con el esquema completo, creada UNA vez por sesión.
+
+    Crear tablas + migraciones + índices cuesta ~400 ms; copiar el fichero,
+    ~1 ms. Cada test recibe su propia copia, así que siguen aislados.
+    """
+    import asyncio
+
+    import aiosqlite
+
+    from db.schema import create_indexes, create_tables, run_migrations
+
+    path = str(tmp_path_factory.mktemp("schema") / "template.db")
+
+    async def _build():
+        async with aiosqlite.connect(path) as db:
+            await create_tables(db)
+            await run_migrations(db)
+            await create_indexes(db)
+            await db.commit()
+
+    asyncio.run(_build())
+    return path
+
+
 @pytest.fixture
-async def mock_bot(tmp_path):
+async def mock_bot(tmp_path, schema_template):
     """Mock básico para representar al bot de Discord.
 
     - El esquema de la DB se carga desde ``db/schema.py`` (no copia divergente).
-    - ``init_mock_db()`` (async) inicializa esquema **y** abre ``bot.db``
-      (conexión persistente real) sobre un fichero temporal — los cogs migrados
-      a la fase 3 SQLite la consultan directamente.
+    - ``init_mock_db()`` (async) copia la plantilla con el esquema
+      (``schema_template``) **y** abre ``bot.db`` (conexión persistente real)
+      sobre un fichero temporal — los cogs migrados a la fase 3 SQLite la
+      consultan directamente.
     """
     db_path = str(tmp_path / "mock.db")
 
@@ -49,17 +100,12 @@ async def mock_bot(tmp_path):
             return u
 
         async def init_mock_db(self):
-            """Crea esquema + abre la conexión persistente (bot.db)."""
-            import aiosqlite
+            """Copia la plantilla con el esquema + abre la conexión persistente (bot.db)."""
+            import shutil
 
             from db.database import Database
-            from db.schema import create_indexes, create_tables, run_migrations
 
-            async with aiosqlite.connect(self.db_name) as db:
-                await create_tables(db)
-                await run_migrations(db)
-                await create_indexes(db)
-                await db.commit()
+            shutil.copyfile(schema_template, self.db_name)
 
             self.db = Database(self.db_name)
             await self.db.connect()

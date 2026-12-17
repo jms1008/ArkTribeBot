@@ -1,24 +1,21 @@
 """Tests del cog Alarma: panel embed y detección de intrusos."""
 
+import shutil
 from collections import Counter
 
 import aiosqlite
 import pytest
 
 from cogs import alarma as alarma_mod
-from db.schema import create_indexes, create_tables, run_migrations
 
 
 @pytest.fixture
-async def db_path(tmp_path):
-    """Crea una DB temporal con el esquema real (para los tests de detección que
-    necesitan abrir conexiones efímeras directamente)."""
+def db_path(tmp_path, schema_template):
+    """DB temporal con el esquema real (para los tests de detección que
+    necesitan abrir conexiones efímeras directamente). Copia la plantilla de
+    sesión de conftest en vez de recrear el esquema (~400 ms por test)."""
     path = str(tmp_path / "test.db")
-    async with aiosqlite.connect(path) as db:
-        await create_tables(db)
-        await run_migrations(db)
-        await create_indexes(db)
-        await db.commit()
+    shutil.copyfile(schema_template, path)
     return path
 
 
