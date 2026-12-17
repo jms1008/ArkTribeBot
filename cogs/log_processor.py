@@ -29,6 +29,23 @@ logger = logging.getLogger("ArkTribeBot")
 # llenaría de @here.
 DESTRUCTION_ALERT_COOLDOWN_S = 600
 
+# Respuestas a las muertes (desactivables con /admin muertes).
+# GIF por hito; el texto viene del catálogo i18n (death.milestone.N).
+DEATH_MILESTONE_GIFS = {
+    1: "https://tenor.com/view/welcome-to-jurassic-park-gif-11623192",
+    10: "https://tenor.com/view/facepalm-picard-star-trek-disappointment-gif-14639209",
+    50: "https://tenor.com/view/sarcastic-clapping-golf-clap-cheers-well-done-jon-stewart-gif-16167909",
+    69: "https://tenor.com/view/nice-south-park-gif-9226462",
+    100: "https://tenor.com/view/nuclear-explosion-boom-blast-atomic-bomb-gif-16056637",
+    300: "https://tenor.com/view/sparta-kick-hole-fall-leonidas-gif-3420829",
+    420: "https://tenor.com/view/snoop-dogg-smoke-smoke-weed-420-gif-14352528",
+    666: "https://tenor.com/view/hell-elmo-fire-flames-elmo-fire-gif-17631853",
+    777: "https://tenor.com/view/vegetta777-minecraft-saludo-gif-14546416",
+    1000: "https://tenor.com/view/mind-blown-explosion-boom-explode-gif-12051642",
+}
+DEATH_CENTURY_GIF = "https://tenor.com/view/confused-john-travolta-pulp-fiction-where-gif-14436531"
+DEATH_EMOJIS = ["💀", "🤡", "🪦", "🥚", "🍗", "🧻", "🗑️"]
+
 
 class LogProcessor(commands.Cog, name="LogProcessor"):
     """
@@ -139,17 +156,21 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
         # Verificación del canal puente de logs configurado para este servidor
         is_log_channel = False
         sos_channel_id = None
+        death_reactions = True
         guild_log = logging.getLogger("ArkTribeBot.Global")  # Fallback
 
         if guild_id:
             guild_log = get_guild_logger(guild_id)
             config = await self.bot.db.fetchone(
-                "SELECT log_channel_id, sos_channel_id, upload_channel_id FROM guild_config WHERE guild_id = ?",
+                "SELECT log_channel_id, sos_channel_id, upload_channel_id, death_reactions "
+                "FROM guild_config WHERE guild_id = ?",
                 (guild_id,),
             )
             if config:
                 log_channel_id = config["log_channel_id"]
                 sos_channel_id = config["sos_channel_id"]
+                # NULL (filas antiguas) cuenta como activado.
+                death_reactions = config["death_reactions"] != 0
                 if log_channel_id and message.channel.id == log_channel_id:
                     is_log_channel = True
 
@@ -345,49 +366,22 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
                             )
                             num_muertes = d_row["deaths"] if d_row else 1
 
-                            # Idioma del servidor para los mensajes públicos de muerte
-                            # (scope command: solo inglés si el modo es en_total).
-                            lang = await resolve_lang(self.bot, guild_id, "command")
-
-                            # GIF por hito (el texto viene del catálogo i18n).
-                            hito_gifs = {
-                                1: "https://tenor.com/view/welcome-to-jurassic-park-gif-11623192",
-                                10: "https://tenor.com/view/facepalm-picard-star-trek-disappointment-gif-14639209",
-                                50: "https://tenor.com/view/sarcastic-clapping-golf-clap-cheers-well-done-jon-stewart-gif-16167909",
-                                69: "https://tenor.com/view/nice-south-park-gif-9226462",
-                                100: "https://tenor.com/view/nuclear-explosion-boom-blast-atomic-bomb-gif-16056637",
-                                300: "https://tenor.com/view/sparta-kick-hole-fall-leonidas-gif-3420829",
-                                420: "https://tenor.com/view/snoop-dogg-smoke-smoke-weed-420-gif-14352528",
-                                666: "https://tenor.com/view/hell-elmo-fire-flames-elmo-fire-gif-17631853",
-                                777: "https://tenor.com/view/vegetta777-minecraft-saludo-gif-14546416",
-                                1000: "https://tenor.com/view/mind-blown-explosion-boom-explode-gif-12051642",
-                            }
-
-                            final_msg = ""
-                            if num_muertes in hito_gifs:
-                                texto = t(f"death.milestone.{num_muertes}", lang)
-                                final_msg = f"{texto}\n{hito_gifs[num_muertes]}"
-                            elif num_muertes > 0 and num_muertes % 100 == 0:
-                                final_msg = (
-                                    t("death.milestone.century", lang, n=num_muertes)
-                                    + "\nhttps://tenor.com/view/confused-john-travolta-pulp-fiction-where-gif-14436531"
-                                )
-                            else:
-                                phrases = t("death.sarcasm", lang).split("\n")
-                                final_msg = random.choice(phrases).format(
-                                    n=num_muertes, victim=victima_player
-                                )
-
-                            sent_msg = await message.reply(final_msg)
-
-                            try:
-                                emojis_muerte = ["💀", "🤡", "🪦", "🥚", "🍗", "🧻", "🗑️"]
-                                await sent_msg.add_reaction(random.choice(emojis_muerte))
-                            except (discord.Forbidden, discord.HTTPException) as e:
-                                logger.debug(f"[LogProcessor] add_reaction falló: {e}")
-                            guild_log.info(f"[Sarcasmo] Muerte detectada: {victima_player} (#{num_muertes})")
                             # Se han eliminado las Kills activas debido a que solo se usan muertes.
                             await db.commit()
+
+                            # /admin muertes off: la muerte se cuenta (KDA, ranking)
+                            # pero no se responde en el canal.
+                            if death_reactions:
+                                await self._send_death_reaction(
+                                    message, guild_id, victima_player, num_muertes
+                                )
+                                guild_log.info(
+                                    f"[Sarcasmo] Muerte detectada: {victima_player} (#{num_muertes})"
+                                )
+                            else:
+                                guild_log.info(
+                                    f"[Muertes] Muerte contada sin respuesta: {victima_player} (#{num_muertes})"
+                                )
 
                         # Actualización global de dashboards si hubo algún cambio
                         if victima_player or (asesino_player and not victima_player):
@@ -399,6 +393,31 @@ class LogProcessor(commands.Cog, name="LogProcessor"):
 
         # Importante: Como es un listener en un Cog, no debe llamar a await self.bot.process_commands(message)
         # ya que la propia clase Bot lo maneja.
+
+    async def _send_death_reaction(
+        self, message: discord.Message, guild_id: int, victima_player: str, num_muertes: int
+    ):
+        """Responde a la muerte en el canal de logs: GIF de hito o frase sarcástica,
+        más un emoji. Se desactiva por servidor con /admin muertes."""
+        # Idioma del servidor para los mensajes públicos de muerte
+        # (scope command: solo inglés si el modo es en_total).
+        lang = await resolve_lang(self.bot, guild_id, "command")
+
+        if num_muertes in DEATH_MILESTONE_GIFS:
+            texto = t(f"death.milestone.{num_muertes}", lang)
+            final_msg = f"{texto}\n{DEATH_MILESTONE_GIFS[num_muertes]}"
+        elif num_muertes > 0 and num_muertes % 100 == 0:
+            final_msg = t("death.milestone.century", lang, n=num_muertes) + f"\n{DEATH_CENTURY_GIF}"
+        else:
+            phrases = t("death.sarcasm", lang).split("\n")
+            final_msg = random.choice(phrases).format(n=num_muertes, victim=victima_player)
+
+        sent_msg = await message.reply(final_msg)
+
+        try:
+            await sent_msg.add_reaction(random.choice(DEATH_EMOJIS))
+        except (discord.Forbidden, discord.HTTPException) as e:
+            logger.debug(f"[LogProcessor] add_reaction falló: {e}")
 
 
 async def setup(bot):

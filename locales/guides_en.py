@@ -173,7 +173,7 @@ The bot uses a **Log Processor** that listens 24/7 to the server Logs channel an
 ### :chart_with_downwards_trend: How it works
 - **Automatic detection:** each `fue 🔪` or `was :knife:` in the logs increments the character's death counter. Kills are ignored on purpose (we only count deaths).
 - **Anti-friendly-fire:** if the killer is also a registered member of your tribe (via `/tribu miembro crear`), the death does NOT count — it only stays in the log with a "friendly fire" notice.
-- **Sarcasm:** the bot replies to each death with a random phrase + random emoji (💀🤡🪦🥚🍗🧻🗑️).
+- **Sarcasm:** the bot replies to each death with a random phrase + random emoji (💀🤡🪦🥚🍗🧻🗑️). An admin can turn it off with `/admin muertes` (deaths are still counted).
 - **Special milestones:** deaths numbered **1, 10, 50, 69, 100, 300, 420, 666, 777, 1000** and every multiple of 100 trigger messages with a dedicated GIF. Keep racking them up.
 
 ### :busts_in_silhouette: Required Setup
@@ -256,6 +256,7 @@ Commands reserved for server administrators or the role/user marked as owner in 
   - Automatically creates the dashboard threads/channels.
 - **/admin config** — Same form as `/inicio_ark` but to **edit** the existing configuration without recreating the dashboards. With no arguments, shows the current status.
 - **/admin idioma** — Changes the bot's language on this server: Spanish, English (dashboards only) or English (everything).
+- **/admin muertes** — Turns the bot's replies to deaths in the logs channel on or off. When off, deaths are still counted for the ranking.
 - **/admin bind message_id:... channel_id:...** — Associates an existing message with the K4Ultra dashboard (handy after reinstalling the bot).
 
 ### :recycle: Maintenance

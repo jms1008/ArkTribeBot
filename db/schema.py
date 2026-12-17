@@ -420,6 +420,8 @@ MIGRATIONS: list[tuple[str, str]] = [
     ("guild_config", "ALTER TABLE guild_config ADD COLUMN daily_points_enabled INTEGER DEFAULT 1"),
     ("guild_config", "ALTER TABLE guild_config ADD COLUMN vote_urls TEXT"),
     ("guild_config", "ALTER TABLE guild_config ADD COLUMN language TEXT DEFAULT 'es'"),
+    # Respuestas públicas a las muertes (sarcasmo/hitos) — /admin muertes.
+    ("guild_config", "ALTER TABLE guild_config ADD COLUMN death_reactions INTEGER DEFAULT 1"),
     ("guild_config", "ALTER TABLE guild_config ADD COLUMN game_mode TEXT DEFAULT 'ase'"),
     ("blacklist", "ALTER TABLE blacklist ADD COLUMN last_seen TEXT"),
     ("blacklist", "ALTER TABLE blacklist ADD COLUMN total_hours REAL DEFAULT 0"),

@@ -303,6 +303,38 @@ class Admin(commands.Cog):
         )
         await interaction.response.send_message(embed=embed)
 
+    @admin.command(
+        name="muertes",
+        description="[Admin] Activa o desactiva las respuestas del bot a las muertes en el canal de logs.",
+    )
+    @app_commands.describe(
+        estado="Activadas: frases y GIFs al morir. Desactivadas: las muertes se cuentan sin responder.",
+    )
+    @app_commands.choices(
+        estado=[
+            app_commands.Choice(name="Activadas (On)", value="on"),
+            app_commands.Choice(name="Desactivadas (Off)", value="off"),
+        ]
+    )
+    async def set_death_reactions(self, interaction: discord.Interaction, estado: app_commands.Choice[str]):
+        lang = await i18n.resolve_lang(self.bot, interaction.guild_id, "command", interaction.user.id)
+        if not await interaction.client.is_authorized_admin(interaction):
+            await interaction.response.send_message(t("common.denied", lang), ephemeral=True)
+            return
+
+        enabled = 1 if estado.value == "on" else 0
+        await self.bot.db.execute(
+            """
+            INSERT INTO guild_config (guild_id, death_reactions) VALUES (?, ?)
+            ON CONFLICT(guild_id) DO UPDATE SET death_reactions = excluded.death_reactions
+            """,
+            (interaction.guild_id, enabled),
+        )
+        await self.bot.db.commit()
+
+        key = "admin.muertes.on" if enabled else "admin.muertes.off"
+        await interaction.response.send_message(t(key, lang), ephemeral=True)
+
     @app_commands.command(
         name="inicio_ark",
         description="[Admin/Dueño] Configura ArkTribeBot para este servidor (Multi-Guild Setup).",
@@ -684,6 +716,9 @@ def build_config_embed(
             lang,
             interval=config["update_interval"],
             status="✅ ON" if config["daily_points_enabled"] else "❌ OFF",
+            deaths=(
+                "❌ OFF" if "death_reactions" in config.keys() and config["death_reactions"] == 0 else "✅ ON"
+            ),
         ),
         inline=True,
     )
