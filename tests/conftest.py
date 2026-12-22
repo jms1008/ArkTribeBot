@@ -8,6 +8,10 @@ from discord.ext import commands
 # Asegurar que el entorno puede importar desde la raíz del proyecto
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
+# Copia de server_status que ven los tests al importarse (antes de que
+# test_cog_loading pueda recargar los cogs). La usa _reset_a2s_state.
+import cogs.server_status as _server_status_original  # noqa: E402
+
 
 @pytest.fixture(autouse=True)
 def _clear_i18n_cache():
@@ -22,27 +26,28 @@ def _clear_i18n_cache():
 
 
 @pytest.fixture(autouse=True)
-def _no_battlemetrics(monkeypatch):
-    """Sin red en los tests: cuando un test hace fallar A2S, server_status cae al
-    fallback de Battlemetrics, que resolvía DNS y llamaba a su API real (lento y
-    dependiente de internet). Aquí el fallback siempre falla como sin conexión.
+def _reset_a2s_state():
+    """La caché A2S y la espera de servidores caídos de server_status son globales
+    al proceso: sin limpiarlas, los fallos de un test dejarían en espera la misma
+    dirección en el siguiente.
 
-    Se parchea a nivel de librería (socket / aiohttp) y no la función del cog:
-    test_cog_loading recarga los cogs con load_extensions() y un parche sobre
-    el módulo nuevo no alcanzaría a las funciones ya importadas del antiguo."""
-    import socket
+    test_cog_loading recarga los cogs con load_extensions(), así que puede haber
+    dos copias del módulo: la importada por los tests al recogerlos y la actual de
+    sys.modules. Se limpian las dos."""
+    original = _server_status_original
+    modules = {id(original): original}
+    current = sys.modules.get("cogs.server_status")
+    if current is not None:
+        modules[id(current)] = current
 
-    import aiohttp
+    def _clear():
+        for mod in modules.values():
+            mod._a2s_cache.clear()
+            mod._down_servers.clear()
 
-    def _no_dns(host, *args, **kwargs):
-        raise OSError(f"DNS desactivado en tests ({host})")
-
-    class _OfflineSession:
-        def __init__(self, *args, **kwargs):
-            raise aiohttp.ClientConnectionError("Red desactivada en tests")
-
-    monkeypatch.setattr(socket, "gethostbyname", _no_dns)
-    monkeypatch.setattr(aiohttp, "ClientSession", _OfflineSession)
+    _clear()
+    yield
+    _clear()
 
 
 @pytest.fixture(scope="session")

@@ -140,7 +140,7 @@ Las consultas A2S se centralizan con un caché compartido de 90 s, lo que permit
 > :bulb: Más detalle en `/info modulo:🔔 Alarmas de Intrusos`.""",
     "k4ultra": """# :eye: Tracker de Inteligencia (K4Ultra)
 
-K4Ultra monitoriza de forma pasiva el cluster para calcular el comportamiento, sesiones y alianzas enemigas a partir del protocolo A2S (sin tocar Battlemetrics).
+K4Ultra monitoriza de forma pasiva el cluster para calcular el comportamiento, sesiones y alianzas enemigas a partir del protocolo A2S.
 
 ### :satellite: Modos de Visualización
 - **/k4ultra**: Levanta el panel principal (modo Radar por defecto).

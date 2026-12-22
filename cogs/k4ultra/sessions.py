@@ -28,9 +28,29 @@ import discord
 from cogs.k4ultra.embeds import generate_k4ultra_embed
 from cogs.k4ultra.ui import K4UltraView
 from utils import bus
+from utils.guilds import bot_left_guild
 from utils.i18n import GAME_ASA, get_game_mode
 
 logger = logging.getLogger("ArkTribeBot")
+
+# Firma del último contenido enviado a cada dashboard (message_id → firma), para
+# no editar mensajes que no han cambiado (cada edición cuenta para el rate limit
+# de Discord). Vive en memoria A PROPÓSITO: tras reiniciar está vacía, así que la
+# primera ronda edita todos los dashboards y vuelve a enlazar cada mensaje con su
+# K4UltraView (guild, modo y opciones del selector correctos). La vista genérica
+# que registra setup_hook comparte custom_id entre guilds y no basta por sí sola.
+_dashboard_signatures: dict[int, str] = {}
+
+
+def _dashboard_signature(mode: str, pages, top_players, aliases) -> str:
+    """Firma estable de lo que se mostraría: embed de la página 0 y, en radar,
+    las opciones del selector de jugadores (primeros 25 + sus alias)."""
+    payload = {"mode": mode, "embed": pages[0].to_dict() if pages else None}
+    if mode != "tribus":
+        shown = list(top_players[:25])
+        payload["players"] = shown
+        payload["aliases"] = {p: aliases[p] for p in shown if p in aliases}
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
 
 
 # Conjunto de nombres "tipo genéricos" que ARK reporta por defecto cuando un
@@ -96,6 +116,10 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
     guilds_to_update: list[int] = []
     for row in guild_rows:
         guild_id = row["guild_id"]
+
+        # Guild del que el bot ya salió: no se consulta (sus datos se conservan).
+        if bot_left_guild(bot, guild_id):
+            continue
 
         # Saltamos completamente los guilds en ASA
         if await get_game_mode(bot, guild_id) == GAME_ASA:
@@ -475,7 +499,14 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
         message_id = row["message_id"]
         mode = row["mode"] if "mode" in row.keys() else "radar"
 
+        # Guild del que el bot ya salió: ni se edita ni se borra su registro.
+        if bot_left_guild(bot, guild_id):
+            continue
+
         pages, top_players, k4_aliases = await generate_k4ultra_embed(bot, guild_id, mode)
+        signature = _dashboard_signature(mode, pages, top_players, k4_aliases)
+        if _dashboard_signatures.get(message_id) == signature:
+            continue  # Mismo contenido que la última edición: no se toca el mensaje.
 
         try:
             channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
@@ -500,8 +531,10 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
                     mode=mode,
                 )
                 await message.edit(embed=pages[0], view=view)
+            _dashboard_signatures[message_id] = signature
         except discord.NotFound:
             messages_to_remove.append(row_id)
+            _dashboard_signatures.pop(message_id, None)
         except discord.Forbidden as e:
             logger.debug(f"[K4Ultra] Sin permiso para editar {row_id}: {e}")
         except discord.HTTPException as e:

@@ -140,7 +140,7 @@ A2S queries are centralized with a shared 90s cache, letting **Status**, **K4Ult
 > :bulb: More detail in `/info modulo:🔔 Alarmas de Intrusos`.""",
     "k4ultra": """# :eye: Intelligence Tracker (K4Ultra)
 
-K4Ultra passively monitors the cluster to compute behavior, sessions and enemy alliances from the A2S protocol (without touching Battlemetrics).
+K4Ultra passively monitors the cluster to compute behavior, sessions and enemy alliances from the A2S protocol.
 
 ### :satellite: View Modes
 - **/k4ultra**: Brings up the main panel (Radar mode by default).

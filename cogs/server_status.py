@@ -1,14 +1,13 @@
 import asyncio
 import logging
-import socket
 
 import a2s
-import aiohttp
 import aiosqlite
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from utils.guilds import bot_left_guild
 from utils.i18n import GAME_ASA, get_game_mode, resolve_lang, t
 from utils.parsing import parse_battlemetrics
 
@@ -52,66 +51,85 @@ _A2S_CACHE_TTL = 90  # segundos
 _a2s_semaphore = asyncio.Semaphore(5)
 
 
-class MockA2SInfo:
-    def __init__(self, map_name, player_count, max_players):
-        self.map_name = map_name
-        self.player_count = player_count
-        self.max_players = max_players
-        self.ping = 0.0
+# --- ESPERA PARA SERVIDORES CAÍDOS ---
+# Un servidor que no contesta a A2S se reconsultaba en cada ronda (4 s de espera
+# ocupando el semáforo). Tras varios fallos SEGUIDOS se deja de consultar durante
+# un rato y se sigue mostrando como caído con su último error. Un fallo suelto no
+# activa la espera. Al volver a responder, recupera el ritmo normal.
+# La clave es la dirección (ip, port): si dos guilds comparten servidor, comparten estado.
+FAILS_BEFORE_BACKOFF = 3
+BACKOFF_SECONDS = 30 * 60
+
+_down_servers: dict[
+    tuple[str, int], dict
+] = {}  # {(ip, port): {"fails": int, "next_try": float, "error": str}}
 
 
-async def _fetch_from_battlemetrics(ip: str, port: int):
-    import urllib.parse
+def _backoff_error(ip: str, port: int) -> str | None:
+    """Último error del servidor si está en espera (no toca consultarlo), o None."""
+    state = _down_servers.get((ip, port))
+    if state and state["fails"] >= FAILS_BEFORE_BACKOFF and _time.time() < state["next_try"]:
+        return state["error"]
+    return None
 
-    try:
-        resolved_ip = socket.gethostbyname(ip)
-    except Exception:
-        resolved_ip = ip
 
-    search_query = urllib.parse.quote(f'"{resolved_ip}:{port}"')
-    url = f"https://api.battlemetrics.com/servers?filter[search]={search_query}"
-    bm_timeout = aiohttp.ClientTimeout(total=10)
-    async with aiohttp.ClientSession(timeout=bm_timeout) as session:
-        async with session.get(url) as resp:
-            if resp.status == 200:
-                data = await resp.json()
-                for s in data.get("data", []):
-                    attrs = s.get("attributes", {})
-                    if attrs.get("ip") == resolved_ip and (
-                        attrs.get("port") == port or attrs.get("portQuery") == port
-                    ):
-                        info = MockA2SInfo(
-                            map_name=attrs.get("details", {}).get("map", "Unknown"),
-                            player_count=attrs.get("players", 0),
-                            max_players=attrs.get("maxPlayers", 0),
-                        )
-                        logger.debug(f"[BM Fallback] {ip}:{port} -> {info.map_name} ({info.player_count}p)")
-                        return info, []
-            else:
-                logger.warning(f"[BM Fallback] HTTP {resp.status} para {url}")
-    raise TimeoutError(f"Servidor {ip}:{port} no encontrado en Battlemetrics")
+def _record_success(ip: str, port: int) -> None:
+    if _down_servers.pop((ip, port), None):
+        logger.info(f"[A2S] {ip}:{port} vuelve a responder; sale de la espera.")
+
+
+def _record_failure(ip: str, port: int, error: str) -> None:
+    state = _down_servers.setdefault((ip, port), {"fails": 0, "next_try": 0.0, "error": error})
+    state["fails"] += 1
+    state["error"] = error
+    if state["fails"] >= FAILS_BEFORE_BACKOFF:
+        state["next_try"] = _time.time() + BACKOFF_SECONDS
+        if state["fails"] == FAILS_BEFORE_BACKOFF:
+            logger.info(
+                f"[A2S] {ip}:{port} sin respuesta {state['fails']} veces seguidas; "
+                f"se reintentará cada {BACKOFF_SECONDS // 60} min."
+            )
 
 
 async def _fetch_single_server(name: str, ip: str, port: int, game_mode: str = None):
-    """Consulta A2S de un solo servidor con semáforo global, con fallback a Battlemetrics."""
+    """Consulta A2S de un solo servidor con semáforo global."""
     async with _a2s_semaphore:
         address = (ip, port)
-        try:
-            info = await asyncio.wait_for(asyncio.to_thread(a2s.info, address), timeout=4.0)
-            if game_mode == GAME_ASA:
-                players = []
-            else:
-                players = await asyncio.wait_for(asyncio.to_thread(a2s.players, address), timeout=4.0)
-            return info, players
-        except Exception:
-            return await _fetch_from_battlemetrics(ip, port)
+        info = await asyncio.wait_for(asyncio.to_thread(a2s.info, address), timeout=4.0)
+        if game_mode == GAME_ASA:
+            players = []
+        else:
+            players = await asyncio.wait_for(asyncio.to_thread(a2s.players, address), timeout=4.0)
+        return info, players
+
+
+async def _query_server(name: str, ip: str, port: int, game_mode: str = None, *, manual: bool = False):
+    """Consulta un servidor respetando la espera de servidores caídos.
+
+    ``manual=True`` (comando pedido por un usuario) consulta siempre, esté o no en
+    espera. Lanza la excepción de la consulta si falla; si el servidor está en
+    espera y no es manual, lanza ``ConnectionError`` con su último error sin consultar.
+    """
+    if not manual:
+        last_error = _backoff_error(ip, port)
+        if last_error is not None:
+            raise ConnectionError(last_error)
+    try:
+        result = await _fetch_single_server(name, ip, port, game_mode)
+    except Exception as e:
+        # str(TimeoutError()) es "": sin el nombre de la clase el error sería falsy.
+        _record_failure(ip, port, str(e) or type(e).__name__)
+        raise
+    _record_success(ip, port)
+    return result
 
 
 async def query_all_servers(bot, guild_id: int, servers: dict = None) -> dict:
-    """Consulta A2S centralizada con caché de corta vida (30s).
+    """Consulta A2S centralizada con caché de corta vida (``_A2S_CACHE_TTL``).
 
     Devuelve un dict {map_name: {"info": a2s.Info, "players": [{"name": str, "duration": float}], "error": str|None}}.
-    Si la consulta de un mapa está en caché y tiene menos de 30s, se reutiliza.
+    Si la consulta de un mapa está en caché y es reciente, se reutiliza. Los servidores
+    en espera por caídas repetidas no se consultan y salen con su último ``error``.
     """
     if servers is None:
         servers = await get_guild_servers(bot, guild_id)
@@ -136,7 +154,7 @@ async def query_all_servers(bot, guild_id: int, servers: dict = None) -> dict:
 
         async def _query_one(map_name, ip, port):
             try:
-                info, players = await _fetch_single_server(map_name, ip, port, game_mode)
+                info, players = await _query_server(map_name, ip, port, game_mode)
 
                 if game_mode == GAME_ASA:
                     valid = []
@@ -213,8 +231,12 @@ class ServerStatus(commands.Cog):
         self.status_loop.cancel()
         self.global_status_loop.cancel()
 
-    async def get_server_embed(self, server_name: str, servers: dict, guild_id: int):
-        """Genera el Embed con el estado del servidor."""
+    async def get_server_embed(self, server_name: str, servers: dict, guild_id: int, *, manual: bool = False):
+        """Genera el Embed con el estado del servidor.
+
+        ``manual=True`` para comandos pedidos por un usuario: consulta aunque el
+        servidor esté en espera por caídas repetidas.
+        """
         if server_name not in servers:
             return None
 
@@ -223,7 +245,7 @@ class ServerStatus(commands.Cog):
         game_mode = await get_game_mode(self.bot, guild_id)
 
         try:
-            info, players = await _fetch_single_server(server_name, ip, port, game_mode)
+            info, players = await _query_server(server_name, ip, port, game_mode, manual=manual)
 
             if game_mode == GAME_ASA:
                 p_count = info.player_count
@@ -254,7 +276,7 @@ class ServerStatus(commands.Cog):
         except Exception as e:
             embed = discord.Embed(
                 title=f"⚠️ Error: {server_name}",
-                description=f"No se pudo conectar.\n`{e}`",
+                description=f"No se pudo conectar.\n`{str(e) or type(e).__name__}`",
                 color=discord.Color.red(),
             )
             embed.set_footer(text="Se reintentará en 5 minutos.")
@@ -279,7 +301,7 @@ class ServerStatus(commands.Cog):
         await interaction.response.defer(ephemeral=True)
         lang = await resolve_lang(self.bot, interaction.guild_id, "command", interaction.user.id)
         servers = await get_guild_servers(self.bot, interaction.guild_id)
-        embed = await self.get_server_embed(mapa, servers, interaction.guild_id)
+        embed = await self.get_server_embed(mapa, servers, interaction.guild_id, manual=True)
         if embed:
             await interaction.followup.send(embed=embed, ephemeral=True)
         else:
@@ -299,7 +321,7 @@ class ServerStatus(commands.Cog):
 
         await interaction.response.defer()
         servers = await get_guild_servers(self.bot, interaction.guild_id)
-        embed = await self.get_server_embed(mapa, servers, interaction.guild_id)
+        embed = await self.get_server_embed(mapa, servers, interaction.guild_id, manual=True)
         if not embed:
             await interaction.followup.send(t("status.cmd.gen_error", lang), ephemeral=True)
             return
@@ -330,6 +352,10 @@ class ServerStatus(commands.Cog):
             channel_id = row["channel_id"]
             message_id = row["message_id"]
             map_name = row["map_name"]
+
+            # Guild del que el bot ya salió: no se consulta ni se borra su registro.
+            if bot_left_guild(self.bot, guild_id):
+                continue
 
             try:
                 # Carga dinámica de servidores configurados para este Guild
@@ -539,6 +565,9 @@ class ServerStatus(commands.Cog):
         active_rows = []
         for row in rows:
             g_id = row["guild_id"]
+            # Guild del que el bot ya salió: no se consulta ni se borra su registro.
+            if bot_left_guild(self.bot, g_id):
+                continue
             interval = guild_configs.get(g_id, 2)
             if current_minute % interval == 0:
                 guilds_to_update.add(g_id)

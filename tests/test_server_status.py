@@ -61,5 +61,5 @@ async def test_status_command(status_cog, mock_interaction, mock_bot, mocker):
     mock_interaction.followup.send.assert_called_once_with(embed=mock_embed, ephemeral=True)
     # get_server_embed se llamó con el nombre de mapa correcto y el dict parseado, junto con el guild_id.
     status_cog.get_server_embed.assert_called_once_with(
-        "Gen2", {"Gen2": ("1.2.3.4", 7777)}, mock_interaction.guild_id
+        "Gen2", {"Gen2": ("1.2.3.4", 7777)}, mock_interaction.guild_id, manual=True
     )
