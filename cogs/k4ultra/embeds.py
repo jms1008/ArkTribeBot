@@ -16,9 +16,14 @@ from collections import defaultdict
 import aiosqlite
 import discord
 
+from utils.embeds import DESC_LIMIT, clip_lines, text_len
 from utils.i18n import GAME_ASA, get_game_mode, resolve_lang, t
 
 logger = logging.getLogger("ArkTribeBot")
+
+# Máximo de caracteres del bloque "EN LÍNEA AHORA" y de los miembros de una tribu.
+ONLINE_BLOCK_LIMIT = 1800
+MEMBERS_LIMIT = 900
 
 
 # Tabla de acrónimos para mostrar nombres de mapas compactos en el ranking.
@@ -152,6 +157,9 @@ async def _build_radar_pages(
             )
     else:
         online_block.append(t("k4.radar.nobody_online", lang))
+    online_block = clip_lines(
+        online_block, ONLINE_BLOCK_LIMIT, lambda n: t("k4.radar.online_more", lang, n=n)
+    )
     online_block.append("")
 
     # Sección "TOP JUGADORES".
@@ -182,19 +190,24 @@ async def _build_radar_pages(
     # 24 líneas, lo que cabe sin scroll en un monitor estándar.
     TOP_PER_PAGE_FIRST = 12
     TOP_PER_PAGE_REST = 18
+    # Además, ninguna página puede pasar del límite de Discord: con nombres o listas
+    # de mapas muy largos se corta antes y sigue en la página siguiente.
     LINES_PER_PLAYER = 2
+    HEADER_MARGIN = 200
 
     chunks: list[list[str]] = []
-    if top_lines:
-        first_chunk_size = TOP_PER_PAGE_FIRST * LINES_PER_PLAYER
-        first = top_lines[:first_chunk_size]
-        chunks.append(first)
-
-        remaining = top_lines[first_chunk_size:]
-        rest_chunk_size = TOP_PER_PAGE_REST * LINES_PER_PLAYER
-        while remaining:
-            chunks.append(remaining[:rest_chunk_size])
-            remaining = remaining[rest_chunk_size:]
+    current: list[str] = []
+    for i in range(0, len(top_lines), LINES_PER_PLAYER):
+        entry = top_lines[i : i + LINES_PER_PLAYER]
+        is_first = not chunks
+        max_lines = (TOP_PER_PAGE_FIRST if is_first else TOP_PER_PAGE_REST) * LINES_PER_PLAYER
+        budget = DESC_LIMIT - HEADER_MARGIN - (text_len(online_block) if is_first else 0)
+        if current and (len(current) >= max_lines or text_len(current + entry) > budget):
+            chunks.append(current)
+            current = []
+        current.extend(entry)
+    if current:
+        chunks.append(current)
 
     pages: list[discord.Embed] = []
 
@@ -295,6 +308,9 @@ async def _build_tribes_page(
 
         members_lines = [line for line in (_format_member(m) for m in members) if line]
         members_text = "  ".join(members_lines)
+        if len(members_text) > MEMBERS_LIMIT:
+            shown = clip_lines(members_lines, MEMBERS_LIMIT, lambda n: f"…(+{n})")
+            members_text = "  ".join(shown)
         header = t(
             "k4.tribes.tribe_header",
             lang,
@@ -419,6 +435,7 @@ async def _build_tribes_page(
         lines.append("")
         lines.append(t("k4.tribes.empty_hint", lang))
 
+    lines = clip_lines(lines, DESC_LIMIT, lambda n: t("k4.tribes.clipped", lang))
     page_t.description = "\n".join(lines).strip()
     page_t.set_footer(text=t("k4.tribes.footer", lang, total=n_total_known + n_total_dyn))
     return [page_t]

@@ -1,12 +1,15 @@
 import asyncio
 import datetime
 import logging
+import os
+from logging.handlers import TimedRotatingFileHandler
 
 import aiosqlite
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from utils.embeds import clip_lines
 from utils.i18n import resolve_lang, t
 
 logger = logging.getLogger("ArkTribeBot")
@@ -21,6 +24,64 @@ STAT_CHOICES = [
     app_commands.Choice(name="Comida", value="food"),
     app_commands.Choice(name="Velocidad", value="speed"),
 ]
+
+
+# Dinos por página. Lo comparten el listado y el desplegable: con valores distintos,
+# algunos dinos salían en la lista pero no se podían elegir.
+DINOS_PER_PAGE = 15
+
+
+def _read_mutations(log_dir: str) -> list[tuple[str, str, bool]]:
+    """Mutaciones guardadas en los logs del servidor: ``(fecha, texto, es_doble)``.
+
+    Incluye los ficheros rotados (``server_event.log.2026-12-23``): cada medianoche el
+    log se renombra y, mirando solo los ``.log``, el historial parecía vaciarse.
+    """
+    found = []
+    for filename in os.listdir(log_dir):
+        if not (filename.endswith(".log") or ".log." in filename):
+            continue
+        with open(os.path.join(log_dir, filename), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if "MUTATION:" in line:
+                    content = line.split("MUTATION:", 1)[1].strip()
+                    found.append((line[:19], content, "DOUBLE MUTATION:" in line))
+    found.sort(key=lambda m: m[0], reverse=True)
+    return found
+
+
+async def send_mutation_log(bot, interaction: discord.Interaction) -> None:
+    """Responde con las últimas mutaciones (``/linea log`` y botón del panel)."""
+    lang = await resolve_lang(bot, interaction.guild_id, "command", interaction.user.id)
+    log_dir = os.path.join(os.path.dirname(bot.log_filename), str(interaction.guild_id))
+    if not os.path.isdir(log_dir):
+        await interaction.response.send_message(t("linea.log.no_logs", lang), ephemeral=True)
+        return
+
+    try:
+        mutations = await asyncio.to_thread(_read_mutations, log_dir)
+    except OSError as e:
+        logger.error(f"[Breeding] Error leyendo mutaciones: {e}")
+        await interaction.response.send_message(t("linea.log.error", lang, err=e), ephemeral=True)
+        return
+    if not mutations:
+        await interaction.response.send_message(t("linea.log.none", lang), ephemeral=True)
+        return
+
+    entries = []
+    for ts, content, double in mutations[:20]:
+        parts = content.rsplit(maxsplit=2)  # "<dino> <stat> +2"
+        if len(parts) == 3:
+            kind = t("linea.log.double" if double else "linea.log.single", lang)
+            entries.append(t("linea.log.entry", lang, ts=ts, kind=kind, dino=parts[0], stat=parts[1]))
+        else:
+            entries.append(f"`{ts}`: {content}")
+
+    header = t("linea.log.header", lang, total=len(mutations), shown=len(entries))
+    embed = discord.Embed(title=t("linea.log.title", lang), color=discord.Color.green())
+    embed.description = "\n".join([header, "", *clip_lines(entries, 3800, lambda n: f"… (+{n})")])
+    embed.set_footer(text=t("linea.log.footer", lang))
+    await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 class StatSelectView(discord.ui.View):
@@ -263,7 +324,7 @@ class BreedingDashboardView(discord.ui.View):
         self.alarmas_btn.label = t("breeding.btn.alarms", lang)
         self.ver_logs_mutas_btn.label = t("breeding.btn.logs", lang)
 
-        items_per_page = 10
+        items_per_page = DINOS_PER_PAGE
         total_rows = len(self.rows)
         import math
 
@@ -328,81 +389,7 @@ class BreedingDashboardView(discord.ui.View):
         emoji="📜",
     )
     async def ver_logs_mutas_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        import os
-
-        # Determinar el directorio de logs de mutaciones de este servidor
-        if not self.bot.log_filename:
-            await interaction.response.send_message(
-                "El sistema de logs no está configurado de forma estática.", ephemeral=True
-            )
-            return
-
-        log_dir = os.path.join(os.path.dirname(self.bot.log_filename), str(interaction.guild_id))
-        mutations = []
-
-        if not os.path.exists(log_dir):
-            await interaction.response.send_message(
-                "No hay logs de mutaciones para este servidor.", ephemeral=True
-            )
-            return
-
-        try:
-            # Lectura de ficheros .log del directorio
-            for filename in os.listdir(log_dir):
-                if filename.endswith(".log"):
-                    filepath = os.path.join(log_dir, filename)
-                    with open(filepath, encoding="utf-8") as f:
-                        for line in f:
-                            if "MUTATION:" in line:
-                                parts = line.split("MUTATION:")
-                                if len(parts) < 2:
-                                    continue
-
-                                # yyyy-mm-dd hh:mm:ss
-                                timestamp = line[:19]
-                                content = parts[1].strip()
-
-                                try:
-                                    dino, stat, amount = content.rsplit(maxsplit=2)
-                                    if "DOUBLE" in line:
-                                        mutations.append(
-                                            (
-                                                timestamp,
-                                                f"⏰ `{timestamp}`: **Doble muta** 🧬 **{dino}** en **{stat}**",
-                                            )
-                                        )
-                                    else:
-                                        mutations.append(
-                                            (
-                                                timestamp,
-                                                f"⏰ `{timestamp}`: **Muta** 🧬 **{dino}** en **{stat}**",
-                                            )
-                                        )
-                                except Exception as e:
-                                    logger.debug(f"[Breeding] Parseo de mutación falló, usando raw: {e}")
-                                    mutations.append((timestamp, f"`{timestamp}`: {content}"))
-
-            if not mutations:
-                await interaction.response.send_message(
-                    "No se han registrado mutaciones históricamente.", ephemeral=True
-                )
-            else:
-                mutations.sort(key=lambda x: x[0], reverse=True)
-                recent_mutations = [mut[1] for mut in mutations[:15]]
-                response_text = "\n".join(recent_mutations)
-
-                embed = discord.Embed(
-                    title="📜 ÚLTIMAS MUTACIONES REGISTRADAS",
-                    color=discord.Color.blue(),
-                )
-                embed.description = (
-                    f"📊 `{len(mutations)}` mutaciones totales · mostrando las `{len(recent_mutations)}` más recientes\n\n"
-                    f"{response_text}"
-                )
-                embed.set_footer(text="💡 Usa /linea log para el log completo")
-                await interaction.response.send_message(embed=embed, ephemeral=True)
-        except Exception as e:
-            await interaction.response.send_message(f"Error al leer logs: {e}", ephemeral=True)
+        await send_mutation_log(self.bot, interaction)
 
     @discord.ui.button(style=discord.ButtonStyle.secondary, custom_id="breeding_prev_btn", emoji="◀️", row=2)
     async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -413,7 +400,7 @@ class BreedingDashboardView(discord.ui.View):
     @discord.ui.button(style=discord.ButtonStyle.secondary, custom_id="breeding_next_btn", emoji="▶️", row=2)
     async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
         """Página siguiente de líneas."""
-        items_per_page = 10
+        items_per_page = DINOS_PER_PAGE
         total_pages = max(1, (len(self.rows) + items_per_page - 1) // items_per_page)
         new_page = min(total_pages - 1, self.page + 1)
         await self._update_page(interaction, new_page)
@@ -461,7 +448,7 @@ def build_breeding_embed(rows, page=0, lang: str = "es"):
     - 15 dinos por página para aprovechar mejor el espacio
     - Leyenda compacta en el footer
     """
-    items_per_page = 15
+    items_per_page = DINOS_PER_PAGE
     total_rows = len(rows)
     import math
 
@@ -654,17 +641,18 @@ class Breeding(commands.Cog):
         await self.bot.wait_until_ready()
 
     def log_mutation(self, guild_id: int, message: str):
-        import os
-
         guild_logger = logging.getLogger(f"ArkTribeBot.guild.{guild_id}")
         if not guild_logger.handlers:
-            base_log_dir = os.path.dirname(self.bot.log_filename)
-            timestamp_name = os.path.basename(self.bot.log_filename)
-            guild_dir = os.path.join(base_log_dir, str(guild_id))
-            if not os.path.exists(guild_dir):
-                os.makedirs(guild_dir)
-
-            handler = logging.FileHandler(os.path.join(guild_dir, timestamp_name), encoding="utf-8")
+            # Mismo fichero y rotación que main.get_guild_logger: el primero que se usa
+            # tras arrancar decide dónde se escriben TODOS los registros del servidor.
+            guild_dir = os.path.join(os.path.dirname(self.bot.log_filename), str(guild_id))
+            os.makedirs(guild_dir, exist_ok=True)
+            handler = TimedRotatingFileHandler(
+                os.path.join(guild_dir, "server_event.log"),
+                when="midnight",
+                backupCount=14,
+                encoding="utf-8",
+            )
             handler.setFormatter(
                 logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
             )
@@ -891,75 +879,7 @@ class Breeding(commands.Cog):
         description="Muestra las últimas 20 mutaciones registradas en el servidor.",
     )
     async def log_mutas(self, interaction: discord.Interaction):
-        import os
-
-        lang = await resolve_lang(self.bot, interaction.guild_id, "command", interaction.user.id)
-        log_dir = os.path.join(os.path.dirname(self.bot.log_filename), str(interaction.guild_id))
-        mutations = []
-
-        if not os.path.exists(log_dir):
-            await interaction.response.send_message(t("linea.log.no_logs", lang), ephemeral=True)
-            return
-
-        try:
-            # Lectura de ficheros .log del directorio
-            for filename in os.listdir(log_dir):
-                if filename.endswith(".log"):
-                    filepath = os.path.join(log_dir, filename)
-                    with open(filepath, encoding="utf-8") as f:
-                        for line in f:
-                            if "MUTATION:" in line:
-                                parts = line.split("MUTATION:")
-                                if len(parts) < 2:
-                                    continue
-
-                                # yyyy-mm-dd hh:mm:ss
-                                timestamp = line[:19]
-                                content = parts[1].strip()
-
-                                try:
-                                    dino, stat, amount = content.rsplit(maxsplit=2)
-                                    kind = t(
-                                        "linea.log.double" if "DOUBLE" in line else "linea.log.single",
-                                        lang,
-                                    )
-                                    mutations.append(
-                                        (
-                                            timestamp,
-                                            t(
-                                                "linea.log.entry",
-                                                lang,
-                                                ts=timestamp,
-                                                kind=kind,
-                                                dino=dino,
-                                                stat=stat,
-                                            ),
-                                        )
-                                    )
-                                except Exception as e:
-                                    logger.debug(f"[Breeding] Parseo de mutación falló, usando raw: {e}")
-                                    mutations.append((timestamp, f"`{timestamp}`: {content}"))
-
-            if not mutations:
-                await interaction.response.send_message(t("linea.log.none", lang), ephemeral=True)
-            else:
-                mutations.sort(key=lambda x: x[0], reverse=True)
-                recent_mutations = [mut[1] for mut in mutations[:20]]
-                response_text = "\n".join(recent_mutations)
-
-                embed = discord.Embed(
-                    title=t("linea.log.title", lang),
-                    color=discord.Color.green(),
-                )
-                embed.description = (
-                    t("linea.log.header", lang, total=len(mutations), shown=len(recent_mutations))
-                    + f"\n\n{response_text}"
-                )
-                embed.set_footer(text=t("linea.log.footer", lang))
-                await interaction.response.send_message(embed=embed, ephemeral=True)
-
-        except Exception as e:
-            await interaction.response.send_message(t("linea.log.error", lang, err=e), ephemeral=True)
+        await send_mutation_log(self.bot, interaction)
 
 
 async def setup(bot):

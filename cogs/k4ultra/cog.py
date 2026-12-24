@@ -177,6 +177,31 @@ class K4Ultra(commands.Cog, name="K4Ultra"):
                 (interaction.guild_id, interaction.channel_id, message.id, modo),
             )
             await db.commit()
+            await self._remove_older_panels(interaction.guild_id, interaction.channel, message.id, modo)
+
+    async def _remove_older_panels(self, guild_id: int, channel, keep_message_id: int, mode: str) -> None:
+        """Borra los paneles anteriores del mismo modo en este canal.
+
+        Todos muestran lo mismo, y editar varios en un canal en cada ronda hace que
+        Discord limite al bot (avisos 429).
+        """
+        db = self.bot.db
+        rows = await db.fetchall(
+            "SELECT id, message_id FROM k4ultra_messages WHERE guild_id = ? AND channel_id = ? "
+            "AND message_id != ? AND COALESCE(mode, 'radar') = ?",
+            (guild_id, channel.id, keep_message_id, mode),
+        )
+        for row in rows:
+            try:
+                await channel.get_partial_message(row["message_id"]).delete()
+            except discord.NotFound:
+                pass  # Ya lo habían borrado a mano.
+            except discord.HTTPException as e:
+                # Sigue visible: se conserva el registro para que no quede congelado.
+                logger.warning(f"[K4Ultra] No se pudo borrar el panel anterior {row['message_id']}: {e}")
+                continue
+            await db.execute("DELETE FROM k4ultra_messages WHERE id = ?", (row["id"],))
+        await db.commit()
 
     @tribu.command(
         name="limpiar",

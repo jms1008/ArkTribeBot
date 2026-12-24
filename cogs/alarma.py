@@ -9,7 +9,9 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from cogs import server_status
 from cogs.server_status import get_guild_servers
+from utils.guilds import bot_left_guild
 from utils.i18n import GAME_ASA, get_game_mode, resolve_lang, t
 
 logger = logging.getLogger("ArkTribeBot")
@@ -548,8 +550,12 @@ class Alarma(commands.Cog):
 
     @tasks.loop(minutes=1)
     async def check_alarms_loop(self):
-        """Comprueba intrusos usando los datos ya guardados en server_status_cache
-        por el bucle de status, evitando consultas A2S duplicadas."""
+        """Comprueba intrusos en los mapas vigilados.
+
+        Usa ``query_all_servers``, cuya caché comparten Status y K4Ultra. Antes leía
+        ``server_status_cache``, que solo se rellena si el servidor tiene un panel
+        ``/status cluster``: sin él, las alarmas no avisaban nunca.
+        """
         await self.bot.wait_until_ready()
 
         try:
@@ -559,21 +565,39 @@ class Alarma(commands.Cog):
             if not watched_maps:
                 return
 
+            # Una consulta por guild, solo con sus mapas vigilados y aún configurados.
+            maps_by_guild: dict[int, list[str]] = {}
+            for row in watched_maps:
+                maps_by_guild.setdefault(row["guild_id"], []).append(row["map_name"])
+
+            status_by_map: dict[tuple[int, str], dict] = {}
+            for guild_id, maps in maps_by_guild.items():
+                if bot_left_guild(self.bot, guild_id):
+                    continue
+                try:
+                    servers = await get_guild_servers(self.bot, guild_id)
+                    watched = {m: servers[m] for m in maps if m in servers}
+                    if watched:
+                        results = await server_status.query_all_servers(self.bot, guild_id, watched)
+                        status_by_map.update({(guild_id, m): r for m, r in results.items()})
+                except Exception as e:
+                    logger.error(f"[Alarma] Error consultando los mapas del guild {guild_id}: {e}")
+
             for row in watched_maps:
                 guild_id = row["guild_id"]
                 map_name = row["map_name"]
 
-                try:
-                    # Leer del caché de status en vez de hacer consulta A2S propia
-                    cache_row = await db.fetchone(
-                        "SELECT player_names, player_count FROM server_status_cache WHERE guild_id = ? AND server_name = ?",
-                        (guild_id, map_name),
-                    )
+                status = status_by_map.get((guild_id, map_name))
+                # Servidor caído o mapa ya no configurado: se conserva el último estado
+                # conocido, para no avisar de todos otra vez cuando vuelva.
+                if status is None or status.get("error"):
+                    continue
 
+                try:
                     game_mode = await get_game_mode(self.bot, guild_id)
 
                     if game_mode == GAME_ASA:
-                        current_count = cache_row["player_count"]
+                        current_count = status["player_count"]
                         prev_row = await db.fetchone(
                             "SELECT players_json FROM map_last_players WHERE guild_id = ? AND map_name = ?",
                             (guild_id, map_name),
@@ -605,16 +629,14 @@ class Alarma(commands.Cog):
                         await db.commit()
 
                     else:
-                        # Parsear nombres actuales del caché. Se usa Counter (no set) para
+                        # Nombres conectados ahora. Se usa Counter (no set) para
                         # distinguir jugadores distintos que comparten Steam name (caso clásico:
                         # varios "123" o "bob" online a la vez). Si el contador de un nombre
                         # SUBE entre dos ticks, hay un nuevo jugador con ese mismo nombre y la
                         # alarma debe dispararse.
-                        raw_names = cache_row["player_names"]
-                        if raw_names == "Nadie conectado." or cache_row["player_count"] == 0:
-                            current_counter: Counter[str] = Counter()
-                        else:
-                            current_counter = Counter(n.strip() for n in raw_names.split(",") if n.strip())
+                        current_counter: Counter[str] = Counter(
+                            p["name"] for p in status["players"] if p["name"]
+                        )
 
                         # Obtener estado anterior — convertimos la lista (con duplicados
                         # preservados) a Counter para hacer la resta multi-conjunto.

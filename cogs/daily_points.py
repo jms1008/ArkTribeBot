@@ -268,6 +268,15 @@ class DailyPoints(commands.Cog):
         if not users_to_notify:
             return
 
+        async def _mark_done(uid: int, gid: int, date_str: str) -> None:
+            """Da por hecho el aviso de hoy. Commit por usuario: si el bot se reinicia
+            a mitad de la lista, no se repite el mensaje a los ya avisados."""
+            await db.execute(
+                "UPDATE daily_points_users SET last_sent_date = ? WHERE user_id = ? AND guild_id = ?",
+                (date_str, uid, gid),
+            )
+            await db.commit()
+
         for uid, gid, date_str in users_to_notify:
             try:
                 user_obj = self.bot.get_user(uid) or await self.bot.fetch_user(uid)
@@ -289,17 +298,17 @@ class DailyPoints(commands.Cog):
                 view = DailyPointsView()
                 await user_obj.send(message_content, view=view)
 
-                # Registro de notificación diaria enviada en base de datos
-                await db.execute(
-                    "UPDATE daily_points_users SET last_sent_date = ? WHERE user_id = ? AND guild_id = ?",
-                    (date_str, uid, gid),
+                await _mark_done(uid, gid, date_str)
+            except (discord.Forbidden, discord.NotFound):
+                # DMs cerrados o cuenta borrada: reintentar cada minuto no sirve. Mañana
+                # se vuelve a probar. Otros errores (red, Discord caído) sí se reintentan.
+                logger.warning(
+                    f"[DailyPoints] No pude enviar DM a {uid} (DMs cerrados o cuenta inexistente). "
+                    "No se reintenta hasta mañana."
                 )
-            except discord.Forbidden:
-                logger.warning(f"[DailyPoints] No pude enviar DM a {uid}. Posiblemente tiene DMs cerrados.")
+                await _mark_done(uid, gid, date_str)
             except Exception as e:
                 logger.error(f"[DailyPoints] Error enviando recordatorio a {uid} (Guild {gid}): {e}")
-
-        await db.commit()
 
 
 async def setup(bot):

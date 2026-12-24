@@ -7,6 +7,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from utils.embeds import DESC_LIMIT, clip_lines, text_len
 from utils.guilds import bot_left_guild
 from utils.i18n import GAME_ASA, get_game_mode, resolve_lang, t
 from utils.parsing import parse_battlemetrics
@@ -457,9 +458,6 @@ class ServerStatus(commands.Cog):
                     if not player_list:
                         player_list = t("status.nobody", lang)
 
-                if len(player_list) > 1000:
-                    player_list = player_list[:1000] + "..."
-
                 entry = {
                     "name": name,
                     "players": p_count,
@@ -477,9 +475,6 @@ class ServerStatus(commands.Cog):
         populated_servers.sort(key=lambda x: x["players"], reverse=True)
 
         # Cabecera con badges (estilo Blacklist/Scouting).
-        n_pop = len(populated_servers)
-        n_empty = len(empty_servers)
-        n_off = len(offline_servers)
         # Barra de ocupación visual del cluster (10 segmentos).
         if total_max > 0:
             ratio = total_players / total_max
@@ -489,39 +484,60 @@ class ServerStatus(commands.Cog):
         else:
             occupancy_text = t("status.no_data", lang)
 
-        lines = [
-            t("status.total_players", lang, occupancy=occupancy_text),
-            t("status.badges", lang, pop=n_pop, empty=n_empty, off=n_off),
-            "",
-        ]
-
-        # 1. Servidores Poblados.
-        if populated_servers:
-            lines.append(t("status.section.active", lang))
-            for s in populated_servers:
-                lines.append(
-                    f"**{s['name']}**  ·  👥 `{s['players']}/{s['max_players']}`  ·  📶 `{s['ping']}ms`"
-                )
-                lines.append(f"```{s['list']}```")
-            lines.append("")
-
-        # 2. Servidores Vacíos.
-        if empty_servers:
-            lines.append(t("status.section.empty", lang))
-            for s in empty_servers:
-                lines.append(f"🔸 **{s['name']}**  ·  📶 `{s['ping']}ms`")
-            lines.append("")
-
-        # 3. Servidores Inactivos.
-        if offline_servers:
-            lines.append(t("status.section.offline", lang))
-            for s in offline_servers:
-                lines.append(f"❌ **{s['name']}**  ·  *{s['error']}*")
-            lines.append("")
+        # Con muchos jugadores, los nombres no caben en el límite de Discord: se recorta
+        # por igual la lista de cada mapa (en último caso, se queda solo el contador).
+        for cap in (1000, 600, 400, 250, 150, 80, 0):
+            lines = self._status_lines(
+                lang, occupancy_text, populated_servers, empty_servers, offline_servers, cap
+            )
+            if text_len(lines) <= DESC_LIMIT:
+                break
+        lines = clip_lines(lines, DESC_LIMIT, lambda n: "…")
 
         embed.description = "\n".join(lines).strip()
         embed.set_footer(text=t("status.footer", lang))
         return embed
+
+    @staticmethod
+    def _status_lines(
+        lang: str, occupancy_text: str, populated: list, empty: list, offline: list, names_cap: int
+    ) -> list[str]:
+        """Líneas del panel, con como mucho ``names_cap`` caracteres de nombres por mapa."""
+        lines = [
+            t("status.total_players", lang, occupancy=occupancy_text),
+            t("status.badges", lang, pop=len(populated), empty=len(empty), off=len(offline)),
+            "",
+        ]
+
+        # 1. Servidores Poblados.
+        if populated:
+            lines.append(t("status.section.active", lang))
+            for s in populated:
+                lines.append(
+                    f"**{s['name']}**  ·  👥 `{s['players']}/{s['max_players']}`  ·  📶 `{s['ping']}ms`"
+                )
+                if names_cap:
+                    names = s["list"]
+                    if len(names) > names_cap:
+                        names = names[:names_cap] + "..."
+                    lines.append(f"```{names}```")
+            lines.append("")
+
+        # 2. Servidores Vacíos.
+        if empty:
+            lines.append(t("status.section.empty", lang))
+            for s in empty:
+                lines.append(f"🔸 **{s['name']}**  ·  📶 `{s['ping']}ms`")
+            lines.append("")
+
+        # 3. Servidores Inactivos.
+        if offline:
+            lines.append(t("status.section.offline", lang))
+            for s in offline:
+                lines.append(f"❌ **{s['name']}**  ·  *{s['error'][:150]}*")
+            lines.append("")
+
+        return lines
 
     @status_grp.command(
         name="cluster",
