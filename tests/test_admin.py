@@ -204,3 +204,36 @@ async def test_log_only_shows_own_guild(admin_cog, mock_interaction, mock_bot, m
     sent = mock_interaction.response.send_message.call_args.args[0]
     assert "propio" in sent and "ajeno" not in sent
     assert len(sent) <= 2000
+
+
+async def test_inicio_ark_again_keeps_optional_settings(admin_cog, mock_interaction, mock_bot, mocker):
+    """Repetirlo sin ``battlemetrics`` dejaba al bot sin servidores (y sin rol de admin)."""
+    await mock_bot.init_mock_db()
+    mocker.patch("cogs.admin.asyncio.sleep", mocker.AsyncMock())
+    mock_interaction.user.guild_permissions.administrator = True
+
+    def channel(cid):
+        return mocker.MagicMock(id=cid, send=mocker.AsyncMock())
+
+    async def run(sos, **extra):
+        await admin_cog.inicio_ark.callback(
+            admin_cog, mock_interaction, channel(sos), channel(2), channel(3), **extra
+        )
+        row = await mock_bot.db.fetchone(
+            "SELECT sos_channel_id, admin_role_id, bot_owner_id, battlemetrics_urls FROM guild_config"
+        )
+        return tuple(row)
+
+    first = {
+        "rol_admin": mocker.Mock(id=8),
+        "propietario_bot": mocker.Mock(id=9),
+        "battlemetrics": "Fjo|1.1.1.1:1",
+    }
+    assert await run(1, **first) == (1, 8, 9, "Fjo|1.1.1.1:1")
+    assert await run(5) == (5, 8, 9, "Fjo|1.1.1.1:1")
+    changed = {
+        "rol_admin": mocker.Mock(id=80),
+        "propietario_bot": mocker.Mock(id=90),
+        "battlemetrics": "Rag|2.2.2.2:2",
+    }
+    assert await run(5, **changed) == (5, 80, 90, "Rag|2.2.2.2:2")

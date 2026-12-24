@@ -12,7 +12,14 @@ import pytest
 
 import cogs.alarma as alarma
 import cogs.server_status as ss
-from cogs.breeding import DINOS_PER_PAGE, Breeding, BreedingDashboardView, build_breeding_embed
+from cogs.breeding import (
+    DINOS_PER_PAGE,
+    Breeding,
+    BreedingDashboardView,
+    StatSelectView,
+    build_breeding_embed,
+    import_logged_mutations,
+)
 from cogs.daily_points import DailyPoints
 from cogs.k4ultra.cog import K4Ultra
 from cogs.k4ultra.embeds import generate_k4ultra_embed
@@ -219,17 +226,52 @@ async def test_new_radar_replaces_only_same_mode_and_channel(bot, mocker):
 # --- Mutaciones y líneas ---
 
 
-async def test_mutation_log_reads_rotated_files(bot, mock_interaction, tmp_path):
-    folder = tmp_path / str(mock_interaction.guild_id)
+@pytest.fixture
+def old_logs(tmp_path):
+    folder = tmp_path / "1"
     folder.mkdir()
     (folder / "server_event.log").write_text(
-        "2026-12-24 10:00:00 [INFO] MUTATION: Rex hp +2\n", encoding="utf-8"
+        "2026-12-24 10:00:00 [INFO] MUTATION: Rex hp +2\n"
+        '2026-12-24 10:00:01 [INFO] Claude: f"MUTATION: {self.dino} {stat_selected} +2")\n',
+        encoding="utf-8",
     )
     (folder / "server_event.log.2026-12-23").write_text(
         "2026-12-23 10:00:00 [INFO] DOUBLE MUTATION: Dodo Alfa melee +4\n", encoding="utf-8"
     )
     (folder / "otro.txt").write_text("2026-12-22 10:00:00 MUTATION: No hp +2\n", encoding="utf-8")
 
+
+async def _mutations(bot):
+    rows = await bot.db.fetchall("SELECT dino, stat, amount FROM breeding_mutations ORDER BY created_at, id")
+    return [tuple(r) for r in rows]
+
+
+async def test_logged_mutations_are_imported_once(bot, old_logs):
+    for _ in range(2):  # dos arranques
+        await import_logged_mutations(bot)
+        assert await _mutations(bot) == [("Dodo Alfa", "melee", 4), ("Rex", "hp", 2)]
+    # Tras un /admin wipe no reaparecen al reiniciar.
+    await bot.db.execute("DELETE FROM breeding_mutations")
+    await import_logged_mutations(bot)
+    assert await _mutations(bot) == []
+
+
+async def test_failed_import_is_retried_and_does_not_block_the_cog(bot, old_logs, mocker):
+    mocker.patch("cogs.breeding._read_logged_mutations", side_effect=OSError("disco"))
+    cog = SimpleNamespace(bot=bot)
+    await Breeding.cog_load(cog)
+    assert await _mutations(bot) == []
+    mocker.stopall()
+    await Breeding.cog_load(cog)
+    assert len(await _mutations(bot)) == 2
+
+
+async def test_mutation_history_from_command_and_button(bot, old_logs, mock_interaction):
+    mock_interaction.guild_id = 1
+    await import_logged_mutations(bot)
+    await bot.db.execute(
+        "INSERT INTO breeding_mutations (guild_id, created_at, dino, stat) VALUES (2, '2026-12-24', 'Ajeno', 'hp')"
+    )
     view = BreedingDashboardView(bot)
     for call in (
         lambda: Breeding.log_mutas.callback(SimpleNamespace(bot=bot), mock_interaction),
@@ -240,7 +282,26 @@ async def test_mutation_log_reads_rotated_files(bot, mock_interaction, tmp_path)
         text = mock_interaction.response.send_message.call_args.kwargs["embed"].description
         assert "`2` mutaciones" in text
         assert text.index("**Rex** en **hp**") < text.index("**Doble muta** 🧬 **Dodo Alfa** en **melee**")
-        assert "**No**" not in text
+        assert "Ajeno" not in text
+
+
+async def test_new_mutations_are_stored(bot, mock_interaction, mocker):
+    """Las tres vías: botón del panel, +2 y +4 con /linea."""
+    mock_interaction.guild_id = 1
+    mocker.patch.object(Breeding, "log_mutation")
+    cog = Breeding(bot)
+    cog.check_alarms.cancel()
+    mocker.patch.object(bot, "get_cog", return_value=cog)
+    mocker.patch("cogs.breeding.update_breeding_dashboards", mocker.AsyncMock())
+
+    for value in (10, 12, 16, 17):  # alta, +2, +4 y un +1 que no es mutación
+        await cog.upsert_stat("Rex", "hp", value, 1)
+    view = StatSelectView(bot, "Rex")
+    view.select = SimpleNamespace(values=["melee"])
+    await view.select_callback(mock_interaction)
+
+    assert await _mutations(bot) == [("Rex", "hp", 2), ("Rex", "hp", 4), ("Rex", "melee", 2)]
+    assert [c.args[1] for c in Breeding.log_mutation.call_args_list][1] == "DOUBLE MUTATION: Rex hp +4"
 
 
 def test_first_mutation_uses_the_common_server_log(mock_bot, tmp_path):

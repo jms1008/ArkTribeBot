@@ -146,3 +146,13 @@ async def test_kda_upsert_pattern(mock_bot):
         (1, "Player"),
     )
     assert row["deaths"] == 3
+
+
+async def test_sos_has_solved_button(mock_bot, mock_interaction, mocker):
+    from cogs.warfare import Warfare
+
+    await mock_bot.init_mock_db()
+    mock_interaction.channel = mocker.MagicMock(send=mocker.AsyncMock())
+    await Warfare.sos.callback(Warfare(mock_bot), mock_interaction)
+    view = mock_interaction.channel.send.await_args.kwargs["view"]
+    assert [b.custom_id for b in view.children] == ["policia_sos_solucionado"]

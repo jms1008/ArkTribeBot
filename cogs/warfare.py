@@ -1232,7 +1232,10 @@ class Warfare(commands.Cog):
         embed.set_footer(text=t("sos.footer", lang))
 
         # Broadcast de la alerta al canal de registro
-        await interaction.channel.send(content=role_mention, embed=embed)
+        # Con el botón "Solucionado", como ya decía la guía y hacen los avisos automáticos.
+        from main import PoliciaSosView
+
+        await interaction.channel.send(content=role_mention, embed=embed, view=PoliciaSosView())
         # Confirmación efímera en el idioma del solicitante.
         ack_lang = await resolve_lang(self.bot, interaction.guild_id, "command", interaction.user.id)
         await interaction.response.send_message(t("sos.sent", ack_lang), ephemeral=True)

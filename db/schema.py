@@ -306,6 +306,17 @@ TABLES: list[str] = [
         died_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
     """,
+    # Historial de mutaciones (antes solo vivía en los logs, que se borran a los 14 días)
+    """
+    CREATE TABLE IF NOT EXISTS breeding_mutations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        dino TEXT NOT NULL,
+        stat TEXT NOT NULL,
+        amount INTEGER NOT NULL DEFAULT 2
+    )
+    """,
     # Breeding alarms
     """
     CREATE TABLE IF NOT EXISTS breeding_alarms (

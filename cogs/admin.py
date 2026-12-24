@@ -24,6 +24,7 @@ WIPE_TABLES: tuple[str, ...] = (
     "dinos",
     "blacklist",
     "breeding_alarms",
+    "breeding_mutations",
     # K4Ultra / inteligencia
     "k4ultra_playtime",
     "k4ultra_sessions",
@@ -502,9 +503,12 @@ class Admin(commands.Cog):
                 log_channel_id = excluded.log_channel_id,
                 upload_channel_id = excluded.upload_channel_id,
                 update_interval = excluded.update_interval,
-                admin_role_id = excluded.admin_role_id,
-                bot_owner_id = excluded.bot_owner_id,
-                battlemetrics_urls = excluded.battlemetrics_urls
+                -- Repetir /inicio_ark sin los opcionales no debe borrar lo ya configurado
+                -- (sin servidores, el bot se quedaba ciego).
+                admin_role_id = COALESCE(excluded.admin_role_id, admin_role_id),
+                bot_owner_id = CASE WHEN ? THEN excluded.bot_owner_id
+                                    ELSE COALESCE(bot_owner_id, excluded.bot_owner_id) END,
+                battlemetrics_urls = COALESCE(NULLIF(excluded.battlemetrics_urls, ''), battlemetrics_urls)
             """,
             (
                 guild_id,
@@ -515,6 +519,7 @@ class Admin(commands.Cog):
                 admin_role_id,
                 bot_owner_id,
                 battlemetrics,
+                propietario_bot is not None,
             ),
         )
         await db.commit()

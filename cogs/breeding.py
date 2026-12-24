@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import logging
 import os
+import re
 from logging.handlers import TimedRotatingFileHandler
 
 import aiosqlite
@@ -31,11 +32,13 @@ STAT_CHOICES = [
 DINOS_PER_PAGE = 15
 
 
-def _read_mutations(log_dir: str) -> list[tuple[str, str, bool]]:
-    """Mutaciones guardadas en los logs del servidor: ``(fecha, texto, es_doble)``.
+_MUTATION_RE = re.compile(r"MUTATION: (.+) (\w+) \+(\d+)\s*$")  # "MUTATION: <dino> <stat> +2"
 
-    Incluye los ficheros rotados (``server_event.log.2026-12-23``): cada medianoche el
-    log se renombra y, mirando solo los ``.log``, el historial parecía vaciarse.
+
+def _read_logged_mutations(log_dir: str) -> list[tuple[str, str, str, int]]:
+    """Mutaciones de los logs de un servidor: ``(fecha, dino, stat, cantidad)``.
+
+    Incluye los ficheros rotados (``server_event.log.2026-12-23``).
     """
     found = []
     for filename in os.listdir(log_dir):
@@ -43,41 +46,64 @@ def _read_mutations(log_dir: str) -> list[tuple[str, str, bool]]:
             continue
         with open(os.path.join(log_dir, filename), encoding="utf-8", errors="replace") as f:
             for line in f:
-                if "MUTATION:" in line:
-                    content = line.split("MUTATION:", 1)[1].strip()
-                    found.append((line[:19], content, "DOUBLE MUTATION:" in line))
-    found.sort(key=lambda m: m[0], reverse=True)
-    return found
+                if match := _MUTATION_RE.search(line):
+                    found.append((line[:19], match[1], match[2], int(match[3])))
+    return sorted(found)
+
+
+async def import_logged_mutations(bot) -> None:
+    """Pasa a la base de datos, UNA sola vez, las mutaciones que solo estaban en los logs.
+
+    ``PRAGMA user_version`` marca que ya se hizo: así no se duplican en cada arranque
+    ni reaparecen tras un ``/admin wipe``.
+    """
+    db = bot.db
+    if (await db.fetchone("PRAGMA user_version"))[0] >= 1:
+        return
+    base_dir = os.path.dirname(bot.log_filename)
+    rows = []
+    for guild in await db.fetchall("SELECT guild_id FROM guild_config"):
+        log_dir = os.path.join(base_dir, str(guild["guild_id"]))
+        if os.path.isdir(log_dir):
+            found = await asyncio.to_thread(_read_logged_mutations, log_dir)
+            rows += [(guild["guild_id"], *mutation) for mutation in found]
+    async with db.transaction():
+        await db.executemany(
+            "INSERT INTO breeding_mutations (guild_id, created_at, dino, stat, amount) VALUES (?, ?, ?, ?, ?)",
+            rows,
+        )
+        await db.execute("PRAGMA user_version = 1")
+    logger.info(f"[Breeding] {len(rows)} mutaciones importadas de los logs a la base de datos.")
 
 
 async def send_mutation_log(bot, interaction: discord.Interaction) -> None:
     """Responde con las últimas mutaciones (``/linea log`` y botón del panel)."""
     lang = await resolve_lang(bot, interaction.guild_id, "command", interaction.user.id)
-    log_dir = os.path.join(os.path.dirname(bot.log_filename), str(interaction.guild_id))
-    if not os.path.isdir(log_dir):
-        await interaction.response.send_message(t("linea.log.no_logs", lang), ephemeral=True)
-        return
-
     try:
-        mutations = await asyncio.to_thread(_read_mutations, log_dir)
-    except OSError as e:
+        total = await bot.db.fetchone(
+            "SELECT COUNT(*) AS n FROM breeding_mutations WHERE guild_id = ?", (interaction.guild_id,)
+        )
+        rows = await bot.db.fetchall(
+            "SELECT created_at, dino, stat, amount FROM breeding_mutations WHERE guild_id = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT 20",
+            (interaction.guild_id,),
+        )
+    except aiosqlite.Error as e:
         logger.error(f"[Breeding] Error leyendo mutaciones: {e}")
         await interaction.response.send_message(t("linea.log.error", lang, err=e), ephemeral=True)
         return
-    if not mutations:
+    if not rows:
         await interaction.response.send_message(t("linea.log.none", lang), ephemeral=True)
         return
 
     entries = []
-    for ts, content, double in mutations[:20]:
-        parts = content.rsplit(maxsplit=2)  # "<dino> <stat> +2"
-        if len(parts) == 3:
-            kind = t("linea.log.double" if double else "linea.log.single", lang)
-            entries.append(t("linea.log.entry", lang, ts=ts, kind=kind, dino=parts[0], stat=parts[1]))
-        else:
-            entries.append(f"`{ts}`: {content}")
+    for row in rows:
+        kind = t("linea.log.double" if row["amount"] >= 4 else "linea.log.single", lang)
+        entries.append(
+            t("linea.log.entry", lang, ts=row["created_at"], kind=kind, dino=row["dino"], stat=row["stat"])
+        )
 
-    header = t("linea.log.header", lang, total=len(mutations), shown=len(entries))
+    header = t("linea.log.header", lang, total=total["n"], shown=len(entries))
     embed = discord.Embed(title=t("linea.log.title", lang), color=discord.Color.green())
     embed.description = "\n".join([header, "", *clip_lines(entries, 3800, lambda n: f"… (+{n})")])
     embed.set_footer(text=t("linea.log.footer", lang))
@@ -141,10 +167,10 @@ class StatSelectView(discord.ui.View):
                 ),
             )
 
-            # Registro de mutación en log
+            # Registro de la mutación
             breeding_cog = self.bot.get_cog("Breeding")
             if breeding_cog:
-                breeding_cog.log_mutation(interaction.guild_id, f"MUTATION: {self.dino} {stat_selected} +2")
+                await breeding_cog.record_mutation(interaction.guild_id, self.dino, stat_selected, 2)
         else:
             new_val = 2
             await db.execute(
@@ -525,8 +551,6 @@ async def update_breeding_dashboards(bot, guild_id: int, specific_message_id=Non
             if target_page is None:
                 target_page = 0
                 if message.embeds and message.embeds[0].footer and message.embeds[0].footer.text:
-                    import re
-
                     m = re.search(r"(\d+)/(\d+)", message.embeds[0].footer.text)
                     if m:
                         target_page = int(m.group(1)) - 1  # Convertir a 0-indexed
@@ -556,6 +580,14 @@ class Breeding(commands.Cog):
         self.bot = bot
         # Migraciones delegadas a db/schema.py.
         self.check_alarms.start()
+
+    async def cog_load(self):
+        # Un fallo aquí no debe impedir que cargue el módulo: se reintenta al reiniciar.
+        try:
+            if self.bot.db is not None:
+                await import_logged_mutations(self.bot)
+        except Exception as e:
+            logger.error(f"[Breeding] No se pudieron importar las mutaciones: {e}", exc_info=True)
 
     def cog_unload(self):
         self.check_alarms.cancel()
@@ -640,6 +672,16 @@ class Breeding(commands.Cog):
     async def before_check_alarms(self):
         await self.bot.wait_until_ready()
 
+    async def record_mutation(self, guild_id: int, dino: str, stat: str, amount: int) -> None:
+        """Guarda una mutación en la base de datos (sin commit) y en el log del servidor."""
+        now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        await self.bot.db.execute(
+            "INSERT INTO breeding_mutations (guild_id, created_at, dino, stat, amount) VALUES (?, ?, ?, ?, ?)",
+            (guild_id, now_str, dino, stat, amount),
+        )
+        prefix = "DOUBLE MUTATION" if amount >= 4 else "MUTATION"
+        self.log_mutation(guild_id, f"{prefix}: {dino} {stat} +{amount}")
+
     def log_mutation(self, guild_id: int, message: str):
         guild_logger = logging.getLogger(f"ArkTribeBot.guild.{guild_id}")
         if not guild_logger.handlers:
@@ -696,11 +738,9 @@ class Breeding(commands.Cog):
             )
             action = "updated"
 
-            # Registro de mutaciones en log
-            if diff == 2:
-                self.log_mutation(guild_id, f"MUTATION: {dino} {stat_col} +2")
-            elif diff == 4:
-                self.log_mutation(guild_id, f"DOUBLE MUTATION: {dino} {stat_col} +4")
+            # Registro de mutaciones
+            if diff in (2, 4):
+                await self.record_mutation(guild_id, dino, stat_col, diff)
 
         else:
             # Inserción

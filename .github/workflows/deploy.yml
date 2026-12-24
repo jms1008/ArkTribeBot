@@ -4,8 +4,17 @@ on:
   push:
     branches: [ "main" ]
 
+# Dos push seguidos se despliegan en orden, nunca a la vez.
+concurrency:
+  group: deploy-produccion
+  cancel-in-progress: false
+
 jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
   deploy:
+    needs: tests
     runs-on: ubuntu-latest
     steps:
     - name: Conectarse al servidor y actualizar
@@ -14,8 +23,13 @@ jobs:
         host: ${{ secrets.HOST }}
         username: ${{ secrets.USERNAME }}
         key: ${{ secrets.SSH_KEY }}
+        # Se instala justo el commit que ha pasado los tests. Al final se comprueba que
+        # el servicio sigue en marcha: si el bot se cae al arrancar, el despliegue sale en rojo.
         script: |
+          set -e
           cd /home/ubuntu/ArkTribeBot
           git fetch --all
-          git reset --hard origin/main
+          git reset --hard ${{ github.sha }}
           sudo systemctl restart arkbot
+          sleep 15
+          systemctl is-active arkbot
