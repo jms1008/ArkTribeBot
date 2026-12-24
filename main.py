@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import sys
 from datetime import datetime
 from logging.handlers import TimedRotatingFileHandler
 
@@ -14,6 +15,13 @@ from cogs.breeding import BreedingDashboardView
 from cogs.management import TodoView
 from cogs.scouting import ScoutView
 from cogs.warfare import BlacklistView
+
+# Al ejecutar ``python main.py`` este módulo se llama "__main__", y los cogs que
+# hacen ``from main import ...`` lo cargaban ENTERO por segunda vez (dos "NUEVA
+# SESIÓN" por arranque y un segundo handler sobre el mismo log). Con este alias
+# reutilizan el módulo ya cargado.
+if __name__ == "__main__":
+    sys.modules.setdefault("main", sys.modules[__name__])
 
 # --- CONFIGURACIÓN DE LOGGING ---
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))

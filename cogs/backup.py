@@ -7,9 +7,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
-import shutil
+import sqlite3
+from contextlib import closing
 from datetime import datetime, time, timedelta, timezone
 
 from discord.ext import commands, tasks
@@ -28,11 +30,21 @@ def _backup_filename(date: datetime) -> str:
 
 
 def _do_backup(db_path: str) -> str:
-    """Realiza la copia (síncrona, idempotente para el mismo día) y devuelve la ruta."""
+    """Realiza la copia (síncrona, idempotente para el mismo día) y devuelve la ruta.
+
+    Usa la API de backup de SQLite: con WAL, los últimos cambios viven en el
+    fichero ``-wal`` y copiar solo el ``.db`` los perdía. Se escribe primero en un
+    temporal para que un fallo a medias no estropee el backup anterior del día.
+    """
     if not os.path.exists(BACKUP_DIR):
         os.makedirs(BACKUP_DIR)
     target = os.path.join(BACKUP_DIR, _backup_filename(datetime.now(timezone.utc)))
-    shutil.copy2(db_path, target)
+    tmp = f"{target}.tmp"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    with closing(sqlite3.connect(db_path)) as src, closing(sqlite3.connect(tmp)) as dst:
+        src.backup(dst)
+    os.replace(tmp, target)
     return target
 
 
@@ -76,7 +88,7 @@ class Backup(commands.Cog):
         """Backup diario a las 04:00 UTC."""
         await self.bot.wait_until_ready()
         try:
-            target = _do_backup(self.bot.db_name)
+            target = await asyncio.to_thread(_do_backup, self.bot.db_name)
             removed = _prune_old_backups()
             logger.info(
                 f"[Backup] Backup diario creado: {os.path.basename(target)} (podados {removed} antiguos)"

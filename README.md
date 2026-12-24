@@ -204,7 +204,7 @@ Protocolos para garantizar la integridad y privacidad del servicio.
 * **Whitelist anti-inyección SQL:** `utils.parsing.ALLOWED_BLACKLIST_FIELDS` y `ALLOWED_DINO_STATS` validan cualquier columna interpolada en `UPDATE`/`INSERT` dinámicos.
 * **Autorización admin:** los subcomandos de `/admin`, la gestión de `/tribu` y similares requieren permiso de administrador del servidor, rol designado en `guild_config.admin_role_id`, o el `BOT_OWNER_ID` global del `.env`.
 * **Mantenimiento (grupo `/admin`):**
-    * `/admin wipe` — ☢️ Borra **TODOS** los datos del servidor (33 tablas; `guild_config` sobrevive para que el bot siga configurado).
+    * `/admin wipe` — ☢️ Borra **TODOS** los datos del servidor (pide confirmación; `guild_config` sobrevive para que el bot siga configurado).
     * `/admin clear` — Borra solo los registros de mensajes/dashboards (no toca datos).
     * `/admin backup` — Backup manual instantáneo.
     * `/admin log` — Últimos comandos ejecutados en la sesión actual.

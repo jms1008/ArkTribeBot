@@ -1,7 +1,7 @@
 import pytest
 from discord import app_commands
 
-from cogs.admin import Admin
+from cogs.admin import WIPE_TABLES, Admin
 from utils import i18n
 
 
@@ -48,6 +48,11 @@ async def test_wipe_db_command(admin_cog, mock_interaction, mock_bot, mocker):
     mock_interaction.client.is_authorized_admin = mocker.AsyncMock(return_value=True)
 
     await admin_cog.wipe_db.callback(admin_cog, mock_interaction)
+
+    # El comando solo pide confirmación: todavía no se ha borrado nada.
+    assert await mock_bot.db.fetchall("SELECT 1 FROM blacklist WHERE guild_id = ?", (guild_id,))
+    view = mock_interaction.response.send_message.call_args.kwargs["view"]
+    await view.confirm_btn.callback(mock_interaction)
 
     # TODO el guild interactuado debe quedar vacío.
     for table in (
@@ -129,3 +134,73 @@ async def test_idioma_denied_for_non_admin(admin_cog, mock_interaction, mock_bot
     row = await mock_bot.db.fetchone("SELECT language FROM guild_config WHERE guild_id = ?", (guild_id,))
     # No se creó/actualizó ninguna fila de idioma.
     assert row is None
+
+
+async def test_wipe_cancel_keeps_data(admin_cog, mock_interaction, mock_bot, mocker):
+    await mock_bot.init_mock_db()
+    guild_id = mock_interaction.guild_id
+    await mock_bot.db.execute("INSERT INTO todos (guild_id, tarea) VALUES (?, 'x')", (guild_id,))
+    mock_interaction.client.is_authorized_admin = mocker.AsyncMock(return_value=True)
+
+    await admin_cog.wipe_db.callback(admin_cog, mock_interaction)
+    view = mock_interaction.response.send_message.call_args.kwargs["view"]
+    await view.cancel_btn.callback(mock_interaction)
+
+    assert await mock_bot.db.fetchall("SELECT 1 FROM todos WHERE guild_id = ?", (guild_id,))
+
+
+async def test_wipe_covers_every_guild_table(mock_bot):
+    """Una tabla nueva con guild_id debe añadirse a WIPE_TABLES (soporte se olvidó)."""
+    await mock_bot.init_mock_db()
+    rows = await mock_bot.db.fetchall(
+        "SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c "
+        "WHERE m.type = 'table' AND c.name = 'guild_id'"
+    )
+    assert {r["name"] for r in rows} - set(WIPE_TABLES) == {"guild_config"}
+
+
+def _ctx(mocker, user_id=5):
+    ctx = mocker.MagicMock()
+    ctx.author.id = user_id
+    ctx.guild.id = 1
+    ctx.send = mocker.AsyncMock()
+    return ctx
+
+
+async def test_sync_rejects_non_admins(mocker):
+    bot = mocker.MagicMock(db=None)
+    bot.is_authorized_admin = mocker.AsyncMock(return_value=False)
+    bot.tree.sync = mocker.AsyncMock()
+    for spec in (None, "clear", "global"):
+        await Admin.sync.callback(Admin(bot), _ctx(mocker), spec)
+    bot.tree.sync.assert_not_called()
+    bot.tree.clear_commands.assert_not_called()
+
+
+async def test_sync_global_only_for_bot_owner(mocker, monkeypatch):
+    monkeypatch.delenv("BOT_OWNER_ID", raising=False)
+    bot = mocker.MagicMock(db=None)
+    bot.is_authorized_admin = mocker.AsyncMock(return_value=True)
+    bot.is_owner = mocker.AsyncMock(return_value=False)
+    bot.tree.sync = mocker.AsyncMock(return_value=[])
+
+    await Admin.sync.callback(Admin(bot), _ctx(mocker), "global")
+    bot.tree.sync.assert_not_called()
+
+    ctx = _ctx(mocker)
+    await Admin.sync.callback(Admin(bot), ctx, None)  # admin del servidor: sí
+    bot.tree.sync.assert_awaited_once_with(guild=ctx.guild)
+
+
+async def test_log_only_shows_own_guild(admin_cog, mock_interaction, mock_bot, mocker, tmp_path):
+    guild_id = mock_interaction.guild_id
+    mock_interaction.client.is_authorized_admin = mocker.AsyncMock(return_value=True)
+    (tmp_path / "bot.log").write_text("x [INFO] EJECUCIÓN: ajeno\n", encoding="utf-8")
+    (tmp_path / str(guild_id)).mkdir()
+    (tmp_path / str(guild_id) / "server_event.log").write_text(
+        "x [INFO] EJECUCIÓN: propio " + "a" * 3000 + "\n", encoding="utf-8"
+    )
+    await admin_cog.log.callback(admin_cog, mock_interaction)
+    sent = mock_interaction.response.send_message.call_args.args[0]
+    assert "propio" in sent and "ajeno" not in sent
+    assert len(sent) <= 2000

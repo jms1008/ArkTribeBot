@@ -331,6 +331,25 @@ class AddBlacklistModal(discord.ui.Modal, title="Añadir a Blacklist"):
 
     async def on_submit(self, interaction: discord.Interaction):
         db = self.bot.db
+        # K4Ultra ya registra como neutral a todo el que ve: si el jugador existe se
+        # marca como enemigo en vez de duplicarlo.
+        existing = await db.fetchone(
+            "SELECT id FROM blacklist WHERE player = ? AND guild_id = ? ORDER BY is_enemy DESC, id LIMIT 1",
+            (self.player.value, interaction.guild_id),
+        )
+        if existing:
+            await db.execute(
+                "UPDATE blacklist SET is_enemy = 1, tribe = COALESCE(NULLIF(?, ''), tribe), "
+                "map = COALESCE(NULLIF(?, ''), map), notes = COALESCE(NULLIF(?, ''), notes) WHERE id = ?",
+                (self.tribe.value, self.map_name.value, self.notes.value, existing["id"]),
+            )
+            await db.commit()
+            await interaction.response.send_message(
+                f"✅ **{self.player.value}** ya estaba registrado: ahora figura como enemigo.", ephemeral=True
+            )
+            await update_blacklist_dashboards(self.bot, interaction.guild_id)
+            return
+
         cursor = await db.execute(
             "SELECT COALESCE(MAX(entry_number), 0) AS max_num FROM blacklist WHERE guild_id = ?",
             (interaction.guild_id,),
@@ -729,8 +748,13 @@ class PlayerDetailSelect(discord.ui.Select):
             # Opcion dummy necesaria para poder registrar la vista persistente al inicio
             options.append(discord.SelectOption(label="Cargando...", value="none_dummy_value"))
         else:
+            seen: set[str] = set()
             for row in rows:
                 name = row["player"]
+                # Discord rechaza el panel entero si dos opciones comparten valor.
+                if name in seen:
+                    continue
+                seen.add(name)
                 if len(name) > 100:
                     name = name[:97] + "..."
                 tribe_desc = row["tribe"]

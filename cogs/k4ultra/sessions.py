@@ -67,6 +67,30 @@ def _extract_base(ident: str) -> str:
     return ident
 
 
+def _same_player(session_name: str, raw_name: str) -> bool:
+    """¿La identidad guardada corresponde a este nombre de A2S?
+
+    El sufijo ``_NN`` solo lo añade el bot a los nombres genéricos. En los demás
+    forma parte del nombre real ("Colin_194"): quitarlo hacía que nunca casaran y
+    se abría una sesión nueva en cada ronda.
+    """
+    if session_name == raw_name:
+        return True
+    return raw_name.lower() in GENERIC_NAMES and _extract_base(session_name) == raw_name
+
+
+def _elapsed_minutes(now: datetime, last_run: datetime | None, interval: int) -> int:
+    """Minutos reales que representa esta ronda.
+
+    Tras un parón largo no se sabe si el jugador siguió conectado: se limita al
+    doble del intervalo.
+    """
+    if last_run is None:
+        return max(1, interval)
+    elapsed = round((now - last_run).total_seconds() / 60)
+    return max(1, min(elapsed, interval * 2))
+
+
 def _duration_score(session: dict, a2s_duration: float, now: datetime) -> int:
     """Puntuación de compatibilidad entre la duración A2S y una sesión cerrada.
 
@@ -114,6 +138,7 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
 
     # 1. Determinar qué guilds toca actualizar según el tiempo transcurrido.
     guilds_to_update: list[int] = []
+    round_minutes: dict[int, int] = {}  # guild_id → minutos a sumar en esta ronda
     for row in guild_rows:
         guild_id = row["guild_id"]
 
@@ -128,15 +153,19 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
 
         intrvl = row["update_interval"] if row["update_interval"] else 5
         last_run_raw = row["last_a2s_run"]
+        round_minutes[guild_id] = _elapsed_minutes(now, None, intrvl)
         if last_run_raw is None:
             guilds_to_update.append(guild_id)
             continue
         try:
             last_run = datetime.fromisoformat(last_run_raw)
+            if last_run.tzinfo is None:  # Filas antiguas guardadas sin zona (UTC).
+                last_run = last_run.replace(tzinfo=dt.timezone.utc)
         except (TypeError, ValueError):
             guilds_to_update.append(guild_id)
             continue
         if now - last_run >= timedelta(minutes=intrvl):
+            round_minutes[guild_id] = _elapsed_minutes(now, last_run, intrvl)
             guilds_to_update.append(guild_id)
 
     if not guilds_to_update:
@@ -226,7 +255,7 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
         true_identity = None
         for sid, s in active_pool_dict.items():
             if sid not in seen_identities and s["map_name"] == map_m and s["guild_id"] == fp["guild_id"]:
-                if _extract_base(s["player_name"]) == raw_name:
+                if _same_player(s["player_name"], raw_name):
                     true_identity = s["player_name"]
                     fp["true_identity"] = true_identity
                     seen_identities.add(sid)
@@ -295,7 +324,7 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
 
         for s in pool_to_check:
             if (
-                _extract_base(s["player_name"]) == raw_name
+                _same_player(s["player_name"], raw_name)
                 and s["player_name"] not in identities_already_online
                 and s["guild_id"] == fp["guild_id"]
             ):
@@ -375,6 +404,7 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
         t_map = fp.get("map")
         if not t_identity:
             continue
+        minutes = round_minutes[fp["guild_id"]]
 
         cursor = await db.execute(
             "SELECT id FROM k4ultra_playtime WHERE player_name = ? AND map_name = ? AND guild_id = ?",
@@ -383,13 +413,13 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
         pt_row = await cursor.fetchone()
         if pt_row:
             await db.execute(
-                "UPDATE k4ultra_playtime SET total_minutes = total_minutes + 5, last_seen = ? WHERE id = ?",
-                (now.strftime("%Y-%m-%d %H:%M:%S"), pt_row["id"]),
+                "UPDATE k4ultra_playtime SET total_minutes = total_minutes + ?, last_seen = ? WHERE id = ?",
+                (minutes, now.strftime("%Y-%m-%d %H:%M:%S"), pt_row["id"]),
             )
         else:
             await db.execute(
                 "INSERT INTO k4ultra_playtime (player_name, map_name, guild_id, total_minutes, last_seen) VALUES (?, ?, ?, ?, ?)",
-                (t_identity, t_map, fp["guild_id"], 5, now.strftime("%Y-%m-%d %H:%M:%S")),
+                (t_identity, t_map, fp["guild_id"], minutes, now.strftime("%Y-%m-%d %H:%M:%S")),
             )
 
         try:
@@ -399,7 +429,7 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
             )
             bl_row = await cursor.fetchone()
             if bl_row:
-                new_total = (bl_row["total_hours"] or 0.0) + (5 / 60.0)
+                new_total = (bl_row["total_hours"] or 0.0) + (minutes / 60.0)
                 await db.execute(
                     "UPDATE blacklist SET last_seen = ?, map = ?, total_hours = ? WHERE id = ?",
                     (now.strftime("%Y-%m-%d %H:%M:%S"), t_map, new_total, bl_row["id"]),
@@ -463,7 +493,9 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
                     if t_name.lower() not in unnamed_members and t_name.lower() not in blacklisted:
                         try:
                             await db.execute(
-                                "INSERT INTO blacklist (guild_id, player, tribe, map, notes, created_at, is_enemy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                                "INSERT INTO blacklist (guild_id, player, tribe, map, notes, created_at, is_enemy, entry_number) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, "
+                                "(SELECT COALESCE(MAX(entry_number), 0) + 1 FROM blacklist WHERE guild_id = ?))",
                                 (
                                     guild_id,
                                     t_name,
@@ -472,6 +504,7 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
                                     "Pasaporte registrado (K4Ultra)",
                                     created_at,
                                     0,
+                                    guild_id,
                                 ),
                             )
                             blacklisted.add(t_name.lower())
@@ -503,7 +536,11 @@ async def run(bot) -> None:  # noqa: C901 - lógica de identidad densa pero cohe
         if bot_left_guild(bot, guild_id):
             continue
 
-        pages, top_players, k4_aliases = await generate_k4ultra_embed(bot, guild_id, mode)
+        try:
+            pages, top_players, k4_aliases = await generate_k4ultra_embed(bot, guild_id, mode)
+        except Exception as e:
+            logger.error(f"[K4Ultra] Error generando dashboard {row_id}: {e}", exc_info=True)
+            continue
         signature = _dashboard_signature(mode, pages, top_players, k4_aliases)
         if _dashboard_signatures.get(message_id) == signature:
             continue  # Mismo contenido que la última edición: no se toca el mensaje.

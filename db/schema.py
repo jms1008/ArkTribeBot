@@ -438,6 +438,8 @@ MIGRATIONS: list[tuple[str, str]] = [
         "k4ultra_relationships",
         "ALTER TABLE k4ultra_relationships ADD COLUMN shared_minutes INTEGER DEFAULT 0",
     ),
+    # Tabla creada antes del multi-guild: sin esta columna /evento crear fallaba.
+    ("event_options", "ALTER TABLE event_options ADD COLUMN guild_id INTEGER"),
     ("dinos", "ALTER TABLE dinos ADD COLUMN oxy INTEGER"),
     ("dinos", "ALTER TABLE dinos ADD COLUMN food INTEGER"),
     ("dinos", "ALTER TABLE dinos ADD COLUMN speed INTEGER"),
@@ -508,6 +510,31 @@ async def create_indexes(db: aiosqlite.Connection) -> None:
     await db.commit()
 
 
+async def _fix_numbering(db: aiosqlite.Connection, table: str, col: str) -> None:
+    """Asigna número a las filas que no lo tienen y repara los repetidos.
+
+    Antes se numeraba con COUNT(*), que tras borrar entradas repetía números ya
+    usados (y borrar "el 79" borraba dos filas). Ahora se continúa desde el
+    máximo del guild. En un número repetido lo conserva la fila más antigua.
+    """
+    cursor = await db.execute(
+        f"""
+        SELECT id, guild_id FROM {table} AS a
+        WHERE {col} IS NULL OR EXISTS (
+            SELECT 1 FROM {table} AS b
+            WHERE b.guild_id = a.guild_id AND b.{col} = a.{col} AND b.id < a.id
+        )
+        ORDER BY id
+        """
+    )
+    for row_id, guild_id in await cursor.fetchall():
+        await db.execute(
+            f"UPDATE {table} SET {col} = "
+            f"(SELECT COALESCE(MAX({col}), 0) + 1 FROM {table} WHERE guild_id IS ?) WHERE id = ?",
+            (guild_id, row_id),
+        )
+
+
 async def run_migrations(db: aiosqlite.Connection) -> None:
     """Aplica migraciones aditivas idempotentes."""
     for _table, ddl in MIGRATIONS:
@@ -523,18 +550,10 @@ async def run_migrations(db: aiosqlite.Connection) -> None:
         except aiosqlite.OperationalError:
             pass  # La columna ya existe o la tabla no existe.
 
-    # Backfill task_number para filas existentes que aún no lo tengan.
+    # Numeración por guild: números únicos (rellena los que faltan, repara repetidos).
     for table, col in [("todos", "task_number"), ("scouts", "entry_number"), ("blacklist", "entry_number")]:
         try:
-            await db.execute(
-                f"""
-                UPDATE {table} SET {col} = (
-                    SELECT COUNT(*) FROM {table} AS t2
-                    WHERE t2.guild_id = {table}.guild_id AND t2.id <= {table}.id
-                )
-                WHERE {col} IS NULL
-                """
-            )
+            await _fix_numbering(db, table, col)
         except aiosqlite.OperationalError:
             pass
 

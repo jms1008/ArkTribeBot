@@ -54,11 +54,13 @@ _a2s_semaphore = asyncio.Semaphore(5)
 # --- ESPERA PARA SERVIDORES CAÍDOS ---
 # Un servidor que no contesta a A2S se reconsultaba en cada ronda (4 s de espera
 # ocupando el semáforo). Tras varios fallos SEGUIDOS se deja de consultar durante
-# un rato y se sigue mostrando como caído con su último error. Un fallo suelto no
-# activa la espera. Al volver a responder, recupera el ritmo normal.
+# un rato y se sigue mostrando como caído con su último error. La espera empieza
+# corta y crece: un reinicio diario del servidor (5-10 min) se recupera enseguida y
+# solo los que llevan mucho caídos llegan a 30 min. Un fallo suelto no activa la
+# espera. Al volver a responder, recupera el ritmo normal.
 # La clave es la dirección (ip, port): si dos guilds comparten servidor, comparten estado.
 FAILS_BEFORE_BACKOFF = 3
-BACKOFF_SECONDS = 30 * 60
+BACKOFF_STEPS_S = (2 * 60, 5 * 60, 5 * 60, 10 * 60, 15 * 60, 30 * 60)
 
 _down_servers: dict[
     tuple[str, int], dict
@@ -83,11 +85,13 @@ def _record_failure(ip: str, port: int, error: str) -> None:
     state["fails"] += 1
     state["error"] = error
     if state["fails"] >= FAILS_BEFORE_BACKOFF:
-        state["next_try"] = _time.time() + BACKOFF_SECONDS
+        step = min(state["fails"] - FAILS_BEFORE_BACKOFF, len(BACKOFF_STEPS_S) - 1)
+        state["next_try"] = _time.time() + BACKOFF_STEPS_S[step]
         if state["fails"] == FAILS_BEFORE_BACKOFF:
             logger.info(
                 f"[A2S] {ip}:{port} sin respuesta {state['fails']} veces seguidas; "
-                f"se reintentará cada {BACKOFF_SECONDS // 60} min."
+                f"se reintentará con esperas de {BACKOFF_STEPS_S[0] // 60} a "
+                f"{BACKOFF_STEPS_S[-1] // 60} min."
             )
 
 
@@ -579,8 +583,12 @@ class ServerStatus(commands.Cog):
         # Generar un embed por Guild, agrupando los mensajes
         guild_embeds: dict[int, discord.Embed] = {}
         for guild_id in guilds_to_update:
-            servers = await get_guild_servers(self.bot, guild_id)
-            guild_embeds[guild_id] = await self.get_global_status_embed(guild_id, servers)
+            # Un fallo en un guild no debe parar el loop: también alimenta las alarmas.
+            try:
+                servers = await get_guild_servers(self.bot, guild_id)
+                guild_embeds[guild_id] = await self.get_global_status_embed(guild_id, servers)
+            except Exception as e:
+                logger.error(f"[Status] Error generando el panel del guild {guild_id}: {e}", exc_info=True)
 
         for row in active_rows:
             row_id = row["id"]

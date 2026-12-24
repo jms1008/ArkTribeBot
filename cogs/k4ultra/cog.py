@@ -7,6 +7,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from cogs.k4ultra.relationships import merge_player
 from cogs.k4ultra.ui import K4UltraView
 from utils import bus
 from utils.i18n import resolve_lang, t
@@ -30,6 +31,9 @@ class K4Ultra(commands.Cog, name="K4Ultra"):
     def __init__(self, bot):
         self.bot = bot
         self.gather_player_data.start()
+        # Antes solo se arrancaba desde /inicio_ark: tras cualquier reinicio dejaban de
+        # calcularse las alianzas y de guardarse los históricos semanales.
+        self.calculate_relationships.start()
 
     async def setup_dashboard(self, guild_id: int, channel: discord.TextChannel):
         """Inicializa el dashboard interactivo de K4Ultra."""
@@ -55,7 +59,6 @@ class K4Ultra(commands.Cog, name="K4Ultra"):
             (guild_id, channel.id, msg.id),
         )
         await db.commit()
-        self.calculate_relationships.start()
 
     def cog_unload(self):
         self.gather_player_data.cancel()
@@ -71,7 +74,11 @@ class K4Ultra(commands.Cog, name="K4Ultra"):
         await self.bot.wait_until_ready()
         from cogs.k4ultra import sessions
 
-        await sessions.run(self.bot)
+        # Una excepción sin capturar detiene el loop hasta el próximo reinicio.
+        try:
+            await sessions.run(self.bot)
+        except Exception as e:
+            logger.error(f"[K4Ultra] Error en gather_player_data: {e}", exc_info=True)
 
     @gather_player_data.error
     async def gather_player_data_error(self, error):
@@ -89,7 +96,10 @@ class K4Ultra(commands.Cog, name="K4Ultra"):
         await self.bot.wait_until_ready()
         from cogs.k4ultra import relationships
 
-        await relationships.run(self.bot)
+        try:
+            await relationships.run(self.bot)
+        except Exception as e:
+            logger.error(f"[K4Ultra] Error calculando relaciones: {e}", exc_info=True)
 
     async def generate_k4ultra_embed(self, guild_id: int, mode: str = "radar") -> tuple[list, list, dict]:
         """Wrapper compatible. La implementación vive en ``cogs.k4ultra.embeds``."""
@@ -126,7 +136,8 @@ class K4Ultra(commands.Cog, name="K4Ultra"):
             await interaction.response.defer(ephemeral=True)
             db = self.bot.db
             cursor = await db.execute(
-                "SELECT embed_json FROM k4ultra_snapshots WHERE week_number = ? AND guild_id = ?",
+                "SELECT embed_json FROM k4ultra_snapshots WHERE week_number = ? AND guild_id = ? "
+                "ORDER BY created_at DESC LIMIT 1",
                 (semana, interaction.guild_id),
             )
             row = await cursor.fetchone()
@@ -255,21 +266,7 @@ class K4Ultra(commands.Cog, name="K4Ultra"):
             )
 
             # 3. Actualización de Relaciones
-            # Modificación cuidadosa de pares para evitar pérdida de datos
-            await db.execute(
-                "UPDATE k4ultra_relationships SET player1 = ? WHERE player1 = ? AND guild_id = ?",
-                (base_name, dup_name, interaction.guild_id),
-            )
-            await db.execute(
-                "UPDATE k4ultra_relationships SET player2 = ? WHERE player2 = ? AND guild_id = ?",
-                (base_name, dup_name, interaction.guild_id),
-            )
-
-            # Limpieza de auto-relaciones generadas por la fusión
-            await db.execute(
-                "DELETE FROM k4ultra_relationships WHERE player1 = player2 AND guild_id = ?",
-                (interaction.guild_id,),
-            )
+            await merge_player(db, interaction.guild_id, dup_name, base_name)
 
             # 4. Limpieza en Blacklist y Alias
             await db.execute(
@@ -615,18 +612,8 @@ class K4Ultra(commands.Cog, name="K4Ultra"):
             (destino, origen, guild_id),
         )
 
-        # 5. Reasignar relaciones del radar y limpiar auto-relaciones.
-        await db.execute(
-            "UPDATE k4ultra_relationships SET player1 = ? WHERE player1 = ? AND guild_id = ?",
-            (destino, origen, guild_id),
-        )
-        await db.execute(
-            "UPDATE k4ultra_relationships SET player2 = ? WHERE player2 = ? AND guild_id = ?",
-            (destino, origen, guild_id),
-        )
-        await db.execute(
-            "DELETE FROM k4ultra_relationships WHERE player1 = player2 AND guild_id = ?", (guild_id,)
-        )
+        # 5. Reasignar relaciones del radar (combina las que tuvieran en común).
+        await merge_player(db, guild_id, origen, destino)
 
         # 6. Preservar notas de blacklist al fusionar.
         row_bl = await db.fetchone(

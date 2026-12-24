@@ -81,29 +81,59 @@ async def test_single_failure_does_not_trigger_backoff(mock_bot, fetch, clock):
     assert ADDR not in ss._down_servers
 
 
-async def test_repeated_failures_wait_30_minutes_and_stay_down(mock_bot, fetch, clock):
+async def _fail_until_backoff(mock_bot, clock):
     for _ in range(ss.FAILS_BEFORE_BACKOFF):
         await _round(mock_bot, clock)
+
+
+async def test_repeated_failures_wait_and_stay_down(mock_bot, fetch, clock):
+    await _fail_until_backoff(mock_bot, clock)
     assert fetch.call_count == ss.FAILS_BEFORE_BACKOFF
 
-    # Durante la espera no se consulta, pero sigue saliendo como caído.
-    for _ in range(5):
-        result = await _round(mock_bot, clock)
+    # Las esperas crecen y se quedan en la última. Durante cada una no se consulta,
+    # pero el servidor sigue saliendo como caído.
+    calls = ss.FAILS_BEFORE_BACKOFF
+    for step in (*ss.BACKOFF_STEPS_S, ss.BACKOFF_STEPS_S[-1]):
+        state = ss._down_servers[ADDR]
+        assert state["next_try"] - clock["t"] <= step
+        ss._a2s_cache.clear()
+        clock["t"] = state["next_try"] - 1
+        result = await ss.query_all_servers(mock_bot, 1, SERVERS)
         assert result["Fjo"]["error"] == "TimeoutError"
-    assert fetch.call_count == ss.FAILS_BEFORE_BACKOFF
+        assert fetch.call_count == calls
 
-    # Pasados 30 min se vuelve a intentar; si sigue caído, otros 30 min.
-    clock["t"] += ss.BACKOFF_SECONDS
-    await _round(mock_bot, clock)
-    assert fetch.call_count == ss.FAILS_BEFORE_BACKOFF + 1
-    await _round(mock_bot, clock)
-    assert fetch.call_count == ss.FAILS_BEFORE_BACKOFF + 1
+        ss._a2s_cache.clear()
+        clock["t"] = state["next_try"]
+        await ss.query_all_servers(mock_bot, 1, SERVERS)
+        calls += 1
+        assert fetch.call_count == calls
+        assert ss._down_servers[ADDR]["next_try"] > clock["t"]
+
+
+async def test_daily_restart_recovers_quickly(mock_bot, fetch, clock):
+    """Regresión real (24-12-2026): un reinicio de ~6 min dejaba el bot ciego 32-48 min."""
+    start = clock["t"]
+    ok = (_info(), [])
+
+    def answer(*_a, **_k):
+        if clock["t"] - start < 6 * 60:
+            raise TimeoutError
+        return ok
+
+    fetch.side_effect = answer
+    seen_at = None
+    for _ in range(60):
+        ss._a2s_cache.clear()
+        if (await ss.query_all_servers(mock_bot, 1, SERVERS))["Fjo"]["error"] is None:
+            seen_at = clock["t"] - start
+            break
+        clock["t"] += 60
+    assert seen_at is not None and seen_at <= 12 * 60
 
 
 async def test_server_back_up_returns_to_normal_rhythm(mock_bot, fetch, clock):
-    for _ in range(ss.FAILS_BEFORE_BACKOFF):
-        await _round(mock_bot, clock)
-    clock["t"] += ss.BACKOFF_SECONDS
+    await _fail_until_backoff(mock_bot, clock)
+    clock["t"] += ss.BACKOFF_STEPS_S[0]
     fetch.side_effect = None
     fetch.return_value = (_info(), [])
 

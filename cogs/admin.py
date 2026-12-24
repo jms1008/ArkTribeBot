@@ -1,5 +1,7 @@
 import asyncio
 import logging
+import os
+from types import SimpleNamespace
 
 import aiosqlite
 import discord
@@ -10,6 +12,89 @@ from utils import bus, i18n
 from utils.i18n import t
 
 logger = logging.getLogger("ArkTribeBot")
+
+
+# Tablas que vacía /admin wipe. Lista COMPLETA de tablas con datos del guild — debe
+# cumplir el contrato del comando ("borra TODOS los datos"). Se excluye a propósito
+# `guild_config` (canales/roles/idioma) para que el bot siga configurado.
+WIPE_TABLES: tuple[str, ...] = (
+    # Módulos de datos
+    "scouts",
+    "todos",
+    "dinos",
+    "blacklist",
+    "breeding_alarms",
+    # K4Ultra / inteligencia
+    "k4ultra_playtime",
+    "k4ultra_sessions",
+    "k4ultra_relationships",
+    "k4ultra_fixed_tribes",
+    "k4ultra_aliases",
+    "k4ultra_tribe_names",
+    "k4ultra_players_log",
+    "k4ultra_snapshots",
+    "k4ultra_config",
+    "player_identities_link",
+    # Perfiles de miembros y KDA
+    "tribe_profiles",
+    "tribe_characters",
+    "tribe_kda",
+    "tribe_death_log",
+    # Eventos y alarmas
+    "events",
+    "event_options",
+    "map_alarms",
+    "map_last_players",
+    "alarm_alert_messages",
+    # Preferencias de usuario
+    "daily_points_users",
+    "user_language",
+    # Cachés y registros de dashboards
+    "server_status_cache",
+    "guild_loop_state",
+    "scout_messages",
+    "todo_messages",
+    "breeding_messages",
+    "blacklist_messages",
+    "status_online_messages",
+    "status_messages",
+    "kda_messages",
+    "k4ultra_messages",
+    # Soporte (panel web)
+    "soporte_mensajes",
+)
+
+
+class WipeConfirmView(discord.ui.View):
+    """Confirmación efímera de /admin wipe: el borrado no se puede deshacer."""
+
+    def __init__(self, cog: "Admin", lang: str):
+        super().__init__(timeout=60)
+        self.cog = cog
+        self.confirm_btn.label = t("admin.wipe.btn_confirm", lang)
+        self.cancel_btn.label = t("admin.wipe.btn_cancel", lang)
+        self.lang = lang
+
+    @discord.ui.button(style=discord.ButtonStyle.danger, emoji="☢️", label="Confirmar")
+    async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content="⏳", view=None)
+        try:
+            await self.cog.wipe_guild(interaction.guild_id)
+            msg = t("admin.wipe.done", self.lang)
+            logger.warning(
+                f"☢️ DATOS DEL GUILD {interaction.guild_id} BORRADOS por "
+                f"{interaction.user.name} ({interaction.user.id})"
+            )
+        except Exception as e:
+            msg = t("admin.wipe.error", self.lang, err=e)
+            logger.error(f"Error en WIPE DB: {e}")
+        await interaction.edit_original_response(content=msg)
+
+    @discord.ui.button(style=discord.ButtonStyle.secondary, label="Cancelar")
+    async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.stop()
+        await interaction.response.edit_message(content=t("admin.wipe.cancelled", self.lang), view=None)
 
 
 class Admin(commands.Cog):
@@ -237,7 +322,21 @@ class Admin(commands.Cog):
         ctx: commands.Context,
         spec: str | None = None,
     ):
-        """Sincroniza los comandos slash. Uso: !sync [global|guild|clear]"""
+        """Sincroniza los comandos slash. Uso: !sync [global|guild|clear]
+
+        Solo administradores del bot; ``global`` afecta a todos los servidores y
+        queda reservado al dueño de la aplicación.
+        """
+        # Al ser un comando de texto no hay Interaction: se adapta el contexto.
+        requester = SimpleNamespace(user=ctx.author, guild=ctx.guild, guild_id=ctx.guild.id)
+        allowed = await self.bot.is_authorized_admin(requester)
+        if allowed and spec == "global":
+            allowed = str(ctx.author.id) == os.getenv("BOT_OWNER_ID") or await self.bot.is_owner(ctx.author)
+        if not allowed:
+            lang = await i18n.resolve_lang(self.bot, ctx.guild.id, "command", ctx.author.id)
+            await ctx.send(t("common.denied", lang))
+            return
+
         if spec == "global":
             await ctx.send(
                 "🌐 **Sincronizando comandos globalmente...** (Puede tardar hasta 1 hora en propagarse)"
@@ -482,76 +581,20 @@ class Admin(commands.Cog):
             )
             return
 
-        # Respuesta inicial efímera (sin confirmación extra dada la restricción)
-        await interaction.response.defer(thinking=True, ephemeral=True)
+        await interaction.response.send_message(
+            t("admin.wipe.confirm", lang), view=WipeConfirmView(self, lang), ephemeral=True
+        )
 
-        try:
-            # Borrado de datos (usando DELETE al no existir TRUNCATE en SQLite).
-            # Lista COMPLETA de tablas con datos del guild — debe cumplir el
-            # contrato del comando ("borra TODOS los datos"). Se excluye a
-            # propósito `guild_config` (canales/roles/idioma) para que el bot
-            # siga configurado tras el wipe, y `sqlite_sequence`.
-            tables = [
-                # Módulos de datos
-                "scouts",
-                "todos",
-                "dinos",
-                "blacklist",
-                "breeding_alarms",
-                # K4Ultra / inteligencia
-                "k4ultra_playtime",
-                "k4ultra_sessions",
-                "k4ultra_relationships",
-                "k4ultra_fixed_tribes",
-                "k4ultra_aliases",
-                "k4ultra_tribe_names",
-                "k4ultra_players_log",
-                "k4ultra_snapshots",
-                "k4ultra_config",
-                "player_identities_link",
-                # Perfiles de miembros y KDA
-                "tribe_profiles",
-                "tribe_characters",
-                "tribe_kda",
-                "tribe_death_log",
-                # Eventos y alarmas
-                "events",
-                "event_options",
-                "map_alarms",
-                "map_last_players",
-                "alarm_alert_messages",
-                # Preferencias de usuario
-                "daily_points_users",
-                "user_language",
-                # Cachés y registros de dashboards
-                "server_status_cache",
-                "guild_loop_state",
-                "scout_messages",
-                "todo_messages",
-                "breeding_messages",
-                "blacklist_messages",
-                "status_online_messages",
-                "status_messages",
-                "kda_messages",
-                "k4ultra_messages",
-            ]
-
-            guild_id = interaction.guild_id
-            db = self.bot.db
-            for table in tables:
-                try:
-                    await db.execute(f"DELETE FROM {table} WHERE guild_id = ?", (guild_id,))
-                except aiosqlite.OperationalError as e:
-                    # Tabla inexistente en instalaciones antiguas — tolerable.
-                    logger.debug(f"[Wipe] Tabla {table} omitida: {e}")
-            await db.commit()
-
-            await interaction.followup.send(t("admin.wipe.done", lang), ephemeral=True)
-            logger.warning(f"☢️ BASE DE DATOS BORRADA por {interaction.user.name}")
-
-        except Exception as e:
-            await interaction.followup.send(t("admin.wipe.error", lang, err=e), ephemeral=True)
-            logger.error(f"Error en WIPE DB: {e}")
+    async def wipe_guild(self, guild_id: int) -> None:
+        """Borra todos los datos de un guild (ver WIPE_TABLES)."""
+        db = self.bot.db
+        for table in WIPE_TABLES:
+            try:
+                await db.execute(f"DELETE FROM {table} WHERE guild_id = ?", (guild_id,))
+            except aiosqlite.OperationalError as e:
+                # Tabla inexistente en instalaciones antiguas — tolerable.
+                logger.debug(f"[Wipe] Tabla {table} omitida: {e}")
+        await db.commit()
 
     @admin.command(
         name="clear",
@@ -608,22 +651,25 @@ class Admin(commands.Cog):
             await interaction.response.send_message(t("common.denied", lang), ephemeral=True)
             return
 
-        log_file = self.bot.log_filename
+        # Log propio de este servidor: el global (bot_system.log) mezcla los comandos
+        # de todos los servidores donde está el bot.
+        log_file = os.path.join(
+            os.path.dirname(self.bot.log_filename), str(interaction.guild_id), "server_event.log"
+        )
         logs = []
 
         try:
-            with open(log_file, encoding="utf-8") as f:
-                for line in f:
-                    if "EJECUCIDN:" in line or "EJECUCIÓN:" in line:
-                        # Format: yyyy-mm-dd hh:mm:ss [INFO] EJECUCIÓN: User='Name' | Cmd='/cmd' | Args=[...]
-                        logs.append(line.strip())
+            if os.path.exists(log_file):
+                with open(log_file, encoding="utf-8") as f:
+                    # Format: yyyy-mm-dd hh:mm:ss [INFO] EJECUCIÓN: User='Name' | Cmd='/cmd' | Args=[...]
+                    logs = [line.strip() for line in f if "EJECUCIÓN:" in line]
 
             if not logs:
                 await interaction.response.send_message(t("admin.log.empty", lang), ephemeral=True)
             else:
                 # Ordenar desde el más reciente
                 logs.reverse()
-                response_text = "\n".join(logs[:15])  # Límite de 15 registros
+                response_text = "\n".join(logs[:15])[:1900]  # Límite de Discord: 2000 caracteres
 
                 # Formateo en bloque de código
                 formatted_text = f"```log\n{response_text}\n```"
@@ -635,8 +681,6 @@ class Admin(commands.Cog):
 
     @admin.command(name="backup", description="[Admin] Genera un backup manual de la base de datos.")
     async def db_backup(self, interaction: discord.Interaction):
-        import os
-
         from cogs.backup import _do_backup, _prune_old_backups
 
         lang = await i18n.resolve_lang(self.bot, interaction.guild_id, "command", interaction.user.id)
@@ -646,7 +690,7 @@ class Admin(commands.Cog):
 
         await interaction.response.defer(ephemeral=True)
         try:
-            target = _do_backup(self.bot.db_name)
+            target = await asyncio.to_thread(_do_backup, self.bot.db_name)
             removed = _prune_old_backups()
             size_kb = os.path.getsize(target) / 1024
             await interaction.followup.send(
