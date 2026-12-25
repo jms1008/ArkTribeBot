@@ -11,6 +11,7 @@ import discord
 import pytest
 
 import cogs.alarma as alarma
+import cogs.breeding as breeding
 import cogs.server_status as ss
 from cogs.breeding import (
     DINOS_PER_PAGE,
@@ -257,7 +258,7 @@ async def test_logged_mutations_are_imported_once(bot, old_logs):
 
 
 async def test_failed_import_is_retried_and_does_not_block_the_cog(bot, old_logs, mocker):
-    mocker.patch("cogs.breeding._read_logged_mutations", side_effect=OSError("disco"))
+    mocker.patch.object(breeding, "_read_logged_mutations", side_effect=OSError("disco"))
     cog = SimpleNamespace(bot=bot)
     await Breeding.cog_load(cog)
     assert await _mutations(bot) == []
@@ -292,7 +293,7 @@ async def test_new_mutations_are_stored(bot, mock_interaction, mocker):
     cog = Breeding(bot)
     cog.check_alarms.cancel()
     mocker.patch.object(bot, "get_cog", return_value=cog)
-    mocker.patch("cogs.breeding.update_breeding_dashboards", mocker.AsyncMock())
+    mocker.patch.object(breeding, "update_breeding_dashboards", mocker.AsyncMock())
 
     for value in (10, 12, 16, 17):  # alta, +2, +4 y un +1 que no es mutación
         await cog.upsert_stat("Rex", "hp", value, 1)
